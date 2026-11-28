@@ -1,0 +1,1486 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="limen_window_management_v1">
+  <copyright>
+    SPDX-FileCopyrightText: © 2026 The VictiDE authors
+    SPDX-FileCopyrightText: © 2024 Isaac Freund
+    SPDX-License-Identifier: MIT
+
+    This protocol is derived from river-window-management-v1 by Isaac Freund
+    (https://codeberg.org/river/river), which is published under the MIT
+    license. Structure and wording are borrowed from it; it is an own protocol
+    and promises no compatibility with river.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to
+    deal in the Software without restriction, including without limitation the
+    rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+    sell copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+    IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="window management with compositor-driven motion">
+    This protocol lets a single window manager client decide the window
+    management policy of the compositor: where windows are, in which order they
+    are stacked, which one has keyboard focus, and what the key bindings do.
+
+    The window manager sets targets (position, size, scale, opacity, clip) and
+    motion parameters for nodes; the compositor moves the nodes towards their
+    targets on every frame by itself, without asking the window manager. Changes
+    are grouped into update sequences and applied atomically, together with one
+    frame.
+
+    Coordinates are in the compositor's global logical coordinate space unless a
+    description says otherwise.
+
+    The key words "must", "must not", "required", "shall", "shall not",
+    "should", "should not", "recommended", "may", and "optional" in this
+    document are to be interpreted as described in IETF RFC 2119.
+  </description>
+
+  <interface name="limen_window_manager_v1" version="1">
+    <description summary="window manager global">
+      Only one window manager may be bound at a time. The compositor should
+      advertise this global only to the client it trusts to be the window
+      manager; how it decides that is compositor policy.
+
+      State changes are exchanged in update sequences. The main loop is:
+
+      1. The compositor sends events describing every change since the last
+         update (new and closed windows, new sizes, outputs, layer surfaces,
+         triggered bindings, and so on), then the update_start event.
+
+      2. The window manager makes requests that change state (targets of
+         nodes, focus, proposed window sizes, bindings, decoration offsets and
+         so on), then the update_finish request.
+
+      3. The compositor applies all of these changes at once, with one frame,
+         and from then on moves nodes towards their new targets on every frame
+         by itself. Proposed sizes and states are sent to the windows.
+
+      4. When something new happens, the loop starts again at step 1.
+
+      The compositor sends state events only outside an update (after
+      update_finish and before the next update_start), so the state the window
+      manager sees does not change while it makes its requests. While an
+      update is in progress, the compositor keeps presenting frames with the
+      previous state and keeps running motion going; it never waits for the
+      window manager inside its frame loop. The only things it holds back for
+      the window manager are listed below.
+
+      Requests described as "update state" may only be made between an
+      update_start event and the matching update_finish request; making one
+      outside an update is a sequence_order protocol error, posted on this
+      object. Object creation requests (get_*), destructors, stop,
+      update_dirty and exit_session may be made at any time.
+
+      The compositor holds back the following client state until the window
+      manager has finished the update that reported it, for at most a
+      compositor-defined time:
+
+      - the first configure of a new window, so that the window opens with the
+        size and states the window manager chose;
+      - a window buffer whose size differs from the last reported dimensions,
+        so that the window manager can redraw the window's decorations at the
+        new size and have both appear in the same frame;
+      - input events after a triggered binding, so that the window manager can
+        change focus or bindings without racing against later input.
+
+      If the window manager disconnects or stops, windows keep their current
+      positions, stacking and focus. A new window manager may then bind the
+      global and receives the full current state in its first update.
+    </description>
+
+    <enum name="error">
+      <entry name="already_bound" value="0"
+        summary="the global is already bound by this or another client"/>
+      <entry name="sequence_order" value="1"
+        summary="request violates the update sequence ordering"/>
+      <entry name="role" value="2"
+        summary="the given wl_surface already has a role or a buffer"/>
+      <entry name="unresponsive" value="3"
+        summary="the window manager did not finish an update in time"/>
+    </enum>
+
+    <request name="stop">
+      <description summary="stop sending events">
+        The window manager no longer wishes to receive events on this object,
+        for example because it is about to exit.
+
+        The compositor may send further events until it processes this request.
+        The client must wait for the finished event before destroying this
+        object.
+      </description>
+    </request>
+
+    <event name="finished">
+      <description summary="the compositor has finished with the window manager">
+        The compositor will send no further events on this object, either in
+        response to the stop request or because it no longer accepts this
+        client as the window manager. The client should destroy this object and
+        every object created through it.
+      </description>
+    </event>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the window manager object">
+        Destroy this object. This should be done after the finished event has
+        been received. Destroying the object without a stop request and a
+        finished event is allowed; the compositor then treats the window
+        manager as gone, as if it had disconnected.
+
+        Objects created through this interface become inert.
+      </description>
+    </request>
+
+    <event name="update_start">
+      <description summary="start an update sequence">
+        The compositor has sent every state change since the previous update.
+        The window manager should now make the update state requests it wants,
+        then the update_finish request.
+
+        An update_start event is never sent while an update is in progress.
+      </description>
+    </event>
+
+    <request name="update_finish">
+      <description summary="finish an update sequence">
+        The window manager has made every change it wants in this update. The
+        compositor applies all of them atomically, together with one frame:
+        new targets start their motion in that frame, held window buffers and
+        synced decoration commits appear in that frame, and proposed sizes and
+        states are sent to the windows.
+
+        Making this request when no update is in progress is a sequence_order
+        protocol error.
+      </description>
+    </request>
+
+    <request name="update_dirty">
+      <description summary="ask for an update sequence">
+        Ask the compositor to start an update as soon as possible, even if it
+        has no new state to report. If an update is in progress, a new one is
+        started after it is finished.
+
+        The window manager uses this when something the compositor does not
+        know about (a timer, an IPC command from the shell, a settings change)
+        should change window management state.
+      </description>
+    </request>
+
+    <event name="window">
+      <description summary="a new window">
+        A new window was created, for example an xdg_toplevel made its initial
+        commit. Its properties follow as events on the new object before the
+        update_start event.
+      </description>
+      <arg name="id" type="new_id" interface="limen_window_v1" summary="the new window"/>
+    </event>
+
+    <event name="output">
+      <description summary="a new output">
+        A new logical output appeared, for example because a monitor was
+        plugged in. Its geometry, scale and usable area follow as events on the
+        new object before the update_start event.
+      </description>
+      <arg name="id" type="new_id" interface="limen_output_v1" summary="the new output"/>
+    </event>
+
+    <event name="seat">
+      <description summary="a new seat">
+        A new seat appeared. Its wl_seat global name follows as an event on the
+        new object before the update_start event.
+      </description>
+      <arg name="id" type="new_id" interface="limen_seat_v1" summary="the new seat"/>
+    </event>
+
+    <event name="layer">
+      <description summary="a new layer surface">
+        A zwlr_layer_surface_v1 made its initial commit. Its properties and
+        the geometry the compositor gave it follow as events on the new object
+        before the update_start event.
+      </description>
+      <arg name="id" type="new_id" interface="limen_layer_v1" summary="the new layer surface"/>
+    </event>
+
+    <event name="session_locked">
+      <description summary="the session was locked">
+        The session is locked (ext-session-lock). While it is locked, the
+        compositor shows only lock surfaces, triggers no bindings and ignores
+        focus requests. Other update state requests are accepted and take
+        effect, invisibly, behind the lock.
+
+        If the session is locked when this object is created, this event is
+        sent in the first update.
+      </description>
+    </event>
+
+    <event name="session_unlocked">
+      <description summary="the session was unlocked">
+        The session is no longer locked. Keyboard focus returns to what the
+        window manager last asked for.
+      </description>
+    </event>
+
+    <request name="get_shell_surface">
+      <description summary="give a surface the window manager shell role">
+        Create a shell surface for the window manager's own interface (an
+        overview backdrop, a window switcher, labels) and give the wl_surface
+        the limen_shell_surface_v1 role. The shell surface is placed through its
+        node like a window.
+
+        Giving a wl_surface that already has a role, or that already has a
+        buffer attached or committed, is a role protocol error.
+      </description>
+      <arg name="id" type="new_id" interface="limen_shell_surface_v1"
+        summary="the new shell surface"/>
+      <arg name="surface" type="object" interface="wl_surface"
+        summary="the surface to give the role"/>
+    </request>
+
+    <request name="exit_session">
+      <description summary="end the session">
+        End the Wayland session: the compositor exits and every client,
+        including the window manager, is disconnected. The window manager
+        should make this request only when the user explicitly asks to log
+        out, never when it merely exits itself.
+      </description>
+    </request>
+  </interface>
+
+  <interface name="limen_window_v1" version="1">
+    <description summary="a toplevel window">
+      A logical window, for example an xdg_toplevel (or an X11 window shown
+      through xwayland-satellite, which is an xdg_toplevel too).
+
+      A new window is not displayed until all of these have happened: the
+      window manager created its node, the window committed its first buffer,
+      the compositor sent the dimensions event, and the update that followed
+      that event was finished.
+
+      The size of a window always means the size of its content, without
+      decorations.
+    </description>
+
+    <enum name="error">
+      <entry name="node_exists" value="0"
+        summary="the window already has a node object"/>
+      <entry name="invalid_size" value="1"
+        summary="a proposed size is negative"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the window object">
+        The window manager no longer uses this object. This should be done
+        after the closed event. Destroying it earlier does not close the
+        window; its node and decorations become inert.
+      </description>
+    </request>
+
+    <event name="closed">
+      <description summary="the window was closed">
+        The window is gone, for example because its client destroyed the
+        xdg_toplevel or disconnected. The compositor sends no further events on
+        this object and ignores every request on it, its node and its
+        decorations other than destroy. The client should destroy the window,
+        its node and its decorations.
+      </description>
+    </event>
+
+    <event name="identifier">
+      <description summary="unique window identifier">
+        A string of up to 32 printable ASCII bytes that identifies this window
+        uniquely for the lifetime of the compositor and is never reused. The
+        window manager may use it to name windows to other processes, for
+        example to the shell. Sent once, before the first update_start after
+        the window event.
+      </description>
+      <arg name="identifier" type="string" summary="the unique identifier"/>
+    </event>
+
+    <event name="app_id">
+      <description summary="the window's application id">
+        The window set or changed its application id. Null if the window has
+        none.
+      </description>
+      <arg name="app_id" type="string" allow-null="true" summary="the application id"/>
+    </event>
+
+    <event name="title">
+      <description summary="the window's title">
+        The window set or changed its title. Null if the window has none.
+      </description>
+      <arg name="title" type="string" allow-null="true" summary="the title"/>
+    </event>
+
+    <event name="parent">
+      <description summary="the window's parent">
+        The window set or cleared a parent window. A window with a parent is
+        typically a dialog for it. Null means no parent. The compositor
+        guarantees that parents form no loops.
+      </description>
+      <arg name="parent" type="object" interface="limen_window_v1" allow-null="true"
+        summary="the parent window, or null"/>
+    </event>
+
+    <event name="size_hints">
+      <description summary="the window's preferred minimum and maximum size">
+        The window's minimum and maximum content size. A value of 0 means no
+        limit. These are hints; the window manager may propose sizes outside
+        them, and the window may then pick a size of its own.
+      </description>
+      <arg name="min_width" type="int" summary="minimum width, 0 for none"/>
+      <arg name="min_height" type="int" summary="minimum height, 0 for none"/>
+      <arg name="max_width" type="int" summary="maximum width, 0 for none"/>
+      <arg name="max_height" type="int" summary="maximum height, 0 for none"/>
+    </event>
+
+    <event name="dimensions">
+      <description summary="the window's content size">
+        The size of the window's content, as committed by the window, in
+        logical pixels. Width and height are greater than zero.
+
+        It is sent when the window first commits a buffer and whenever the
+        committed size changes, whether in response to propose_size or because
+        the window resized itself. The compositor holds the buffer with the
+        new size until the update following this event is finished (for at
+        most a compositor-defined time), so the window manager can redraw
+        decorations in sync, see limen_decoration_v1.sync_next_commit.
+      </description>
+      <arg name="width" type="int" summary="content width"/>
+      <arg name="height" type="int" summary="content height"/>
+    </event>
+
+    <enum name="decoration_hint">
+      <entry name="only_client" value="0"
+        summary="the window can only draw its own decorations"/>
+      <entry name="prefers_client" value="1"
+        summary="both are supported, the window prefers to draw its own"/>
+      <entry name="prefers_server" value="2"
+        summary="both are supported, the window prefers not to draw its own"/>
+      <entry name="no_preference" value="3"
+        summary="both are supported, the window has no preference"/>
+    </enum>
+
+    <event name="decoration_hint">
+      <description summary="the decorations the window supports">
+        What the window supports and prefers for decorations, for example from
+        xdg-decoration. Windows that never say anything are reported as
+        only_client.
+      </description>
+      <arg name="hint" type="uint" enum="decoration_hint" summary="the hint"/>
+    </event>
+
+    <enum name="decoration_mode">
+      <entry name="client" value="0"
+        summary="the window draws its own title bar and borders"/>
+      <entry name="server" value="1"
+        summary="the window draws no decorations; the window manager does"/>
+    </enum>
+
+    <request name="set_decoration_mode">
+      <description summary="tell the window who draws decorations">
+        Tell the window whether to draw its own decorations. The default is
+        client. Has no effect on a window that only supports client
+        decorations.
+
+        Update state.
+      </description>
+      <arg name="mode" type="uint" enum="decoration_mode" summary="the mode"/>
+    </request>
+
+    <request name="close">
+      <description summary="ask the window to close">
+        Ask the window to close. The window may ignore this, or close later,
+        for example after asking the user to save their work. The closed event
+        is sent if and when it closes.
+
+        Update state.
+      </description>
+    </request>
+
+    <request name="propose_size">
+      <description summary="propose a content size">
+        Propose a content size for the window, in logical pixels. A width or
+        height of 0 lets the window choose that dimension itself. A negative
+        value is an invalid_size protocol error.
+
+        The window may take a different size, for example a terminal rounds to
+        its cell size. The size it takes is reported with the dimensions event.
+
+        This only tells the window; how large the window's node appears on
+        screen is set on the node, see limen_node_v1.set_size.
+
+        Update state.
+      </description>
+      <arg name="width" type="int" summary="proposed content width, 0 to let the window choose"/>
+      <arg name="height" type="int" summary="proposed content height, 0 to let the window choose"/>
+    </request>
+
+    <enum name="states" bitfield="true">
+      <entry name="none" value="0" summary="no state"/>
+      <entry name="maximized" value="1" summary="the window is maximized"/>
+      <entry name="fullscreen" value="2" summary="the window is fullscreen"/>
+      <entry name="resizing" value="4" summary="the window is being resized interactively"/>
+      <entry name="tiled_left" value="8" summary="the left edge touches another element of a tiled layout"/>
+      <entry name="tiled_right" value="16" summary="the right edge touches another element of a tiled layout"/>
+      <entry name="tiled_top" value="32" summary="the top edge touches another element of a tiled layout"/>
+      <entry name="tiled_bottom" value="64" summary="the bottom edge touches another element of a tiled layout"/>
+    </enum>
+
+    <request name="set_states">
+      <description summary="tell the window its states">
+        Tell the window which states it is in, replacing the previous set. The
+        compositor passes them on, for example as xdg_toplevel states, so the
+        window can adapt its look (square corners when tiled, no shadow when
+        maximized). This moves and resizes nothing; the window manager does
+        that through propose_size and the node.
+
+        The activated state is not part of this set: the compositor derives it
+        from keyboard focus.
+
+        Update state.
+      </description>
+      <arg name="states" type="uint" enum="states" summary="the new set of states"/>
+    </request>
+
+    <request name="get_node">
+      <description summary="get the window's node">
+        Get the node through which the window is placed. Making this request
+        twice for one window is a node_exists protocol error.
+
+        If the window was already shown before this window manager bound the
+        global (the window manager was restarted), the node keeps the window's
+        current position, size, scale, opacity, clip and stacking until they
+        are changed, and changes are animated from there.
+      </description>
+      <arg name="id" type="new_id" interface="limen_node_v1" summary="the new node"/>
+    </request>
+
+    <request name="get_decoration">
+      <description summary="attach a decoration surface to the window">
+        Give the wl_surface the limen_decoration_v1 role and attach it to this
+        window. The decoration moves, scales, fades and stacks with the
+        window's node. A window may have several decorations.
+
+        Giving a wl_surface that already has a role, or that already has a
+        buffer attached or committed, is a role protocol error on
+        limen_window_manager_v1.
+      </description>
+      <arg name="id" type="new_id" interface="limen_decoration_v1"
+        summary="the new decoration"/>
+      <arg name="surface" type="object" interface="wl_surface"
+        summary="the surface to use as decoration"/>
+      <arg name="placement" type="uint" enum="limen_decoration_v1.placement"
+        summary="whether the decoration is drawn above or below the window"/>
+    </request>
+
+    <enum name="edges" bitfield="true">
+      <entry name="none" value="0" summary="no edge"/>
+      <entry name="top" value="1" summary="the top edge"/>
+      <entry name="bottom" value="2" summary="the bottom edge"/>
+      <entry name="left" value="4" summary="the left edge"/>
+      <entry name="right" value="8" summary="the right edge"/>
+    </enum>
+
+    <event name="move_requested">
+      <description summary="the window asks to be moved with the pointer">
+        The window asked to be moved interactively, for example because the
+        user dragged its client-side title bar. The window manager may start a
+        pointer operation on the seat (limen_seat_v1.start_pointer_op) and move
+        the node in direct mode, or ignore this.
+      </description>
+      <arg name="seat" type="object" interface="limen_seat_v1" summary="the seat of the drag"/>
+    </event>
+
+    <event name="resize_requested">
+      <description summary="the window asks to be resized with the pointer">
+        The window asked to be resized interactively from the given edges. The
+        edges are never none and never contain both top and bottom or both
+        left and right. The window manager may start a pointer operation and
+        propose sizes, or ignore this.
+      </description>
+      <arg name="seat" type="object" interface="limen_seat_v1" summary="the seat of the drag"/>
+      <arg name="edges" type="uint" enum="edges" summary="the edges being dragged"/>
+    </event>
+
+    <event name="maximize_requested">
+      <description summary="the window asks to be maximized">
+        The window asked to be maximized. The window manager may honour this
+        with set_states, propose_size and the node, or ignore it.
+      </description>
+    </event>
+
+    <event name="unmaximize_requested">
+      <description summary="the window asks to be unmaximized">
+        The window asked to stop being maximized. The window manager may
+        honour or ignore it.
+      </description>
+    </event>
+
+    <event name="fullscreen_requested">
+      <description summary="the window asks to be fullscreen">
+        The window asked to be fullscreen, optionally on a given output. Null
+        means the window has no preference. The window manager may honour this
+        with set_states, propose_size, the node and by hiding layer surfaces
+        that would cover the window, or ignore it.
+      </description>
+      <arg name="output" type="object" interface="limen_output_v1" allow-null="true"
+        summary="the output the window prefers, or null"/>
+    </event>
+
+    <event name="exit_fullscreen_requested">
+      <description summary="the window asks to leave fullscreen">
+        The window asked to stop being fullscreen. The window manager may
+        honour or ignore it.
+      </description>
+    </event>
+
+    <event name="minimize_requested">
+      <description summary="the window asks to be minimized">
+        The window asked to be minimized. The window manager may hide its
+        node, or do anything else, or ignore it.
+      </description>
+    </event>
+  </interface>
+
+  <interface name="limen_node_v1" version="1">
+    <description summary="something placed on screen">
+      A node is what the window manager places: a window (with its popups and
+      decorations) or a shell surface.
+
+      Each node has a box: its position and size in global logical
+      coordinates. The window manager sets targets for the box and for the
+      node's scale, opacity and clip, and motion parameters that say how the
+      node gets to its targets. The compositor moves the node on every frame.
+      When a target changes while the node is still moving, the motion
+      continues from the current value (and, for springs, the current
+      velocity) without a jump.
+
+      The node is drawn as a unit: content, popups and decorations are scaled
+      by the scale factor around the box's top-left corner and faded by the
+      opacity together.
+
+      All nodes of all windows and shell surfaces are kept in one stacking
+      order. Layer surfaces are outside it: background and bottom layers are
+      drawn below all nodes, top and overlay layers above them.
+
+      A new node starts shown, at the top of the stacking order, with scale 1,
+      opacity 1, no clip, a size that follows its content and the
+      compositor's default motion. Its position is compositor policy until the
+      window manager sets one. The first value a property gets is applied
+      without motion, since there is nothing to move from.
+
+      Every request on this interface except destroy is update state; the
+      changes of one update apply together, regardless of the order of the
+      requests within the update.
+    </description>
+
+    <enum name="error">
+      <entry name="invalid_size" value="0"
+        summary="a negative width or height"/>
+      <entry name="invalid_scale" value="1"
+        summary="a scale that is not greater than zero"/>
+      <entry name="invalid_opacity" value="2"
+        summary="an opacity outside the range 0 to 1"/>
+      <entry name="invalid_clip" value="3"
+        summary="a negative clip size or corner radius"/>
+      <entry name="invalid_motion" value="4"
+        summary="motion parameters outside their valid range"/>
+      <entry name="direct_state" value="5"
+        summary="a direct mode request does not match the node's direct state"/>
+    </enum>
+
+    <enum name="property" bitfield="true">
+      <description summary="animated properties of a node">
+        Selects which properties a motion request applies to.
+      </description>
+      <entry name="position" value="1" summary="the position of the box"/>
+      <entry name="size" value="2" summary="the size of the box"/>
+      <entry name="scale" value="4" summary="the scale factor"/>
+      <entry name="opacity" value="8" summary="the opacity"/>
+      <entry name="clip" value="16" summary="the clip rectangle and its corner radii"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the node object">
+        The window manager no longer uses this object. The node stays where it
+        is, as if the window manager had disconnected.
+      </description>
+    </request>
+
+    <request name="set_position">
+      <description summary="set the target position">
+        Set where the top-left corner of the node's box should be, in global
+        logical coordinates. The values may be negative. For a window, this is
+        the top-left corner of its content; decorations sit around it.
+
+        Update state.
+      </description>
+      <arg name="x" type="int" summary="target x in global coordinates"/>
+      <arg name="y" type="int" summary="target y in global coordinates"/>
+    </request>
+
+    <request name="set_size">
+      <description summary="set the target size of the box">
+        Set how large the node's box should be, in logical pixels, before
+        scaling. Width and height 0 (the default) make the box follow the size
+        the content commits; when that size changes, the box moves to the new
+        size with the size motion. A negative value is an invalid_size
+        protocol error; if only one of width and height is 0 the box follows
+        the content in that dimension.
+
+        When the content's committed size differs from the box (during a size
+        motion, or because the window did not take the proposed size), the
+        compositor fits the content and its decorations into the box; limen
+        scales them. For windows the window manager normally leaves the size
+        to follow the content and uses limen_window_v1.propose_size, because
+        scaled content is blurry.
+
+        Update state.
+      </description>
+      <arg name="width" type="int" summary="target box width, 0 to follow the content"/>
+      <arg name="height" type="int" summary="target box height, 0 to follow the content"/>
+    </request>
+
+    <request name="set_scale">
+      <description summary="set the target scale">
+        Set the factor by which the node is drawn larger or smaller, around the
+        top-left corner of its box. The window keeps its size; only the picture
+        is scaled (the overview uses this). The node covers
+        x, y, width * scale, height * scale on screen. A scale that is not
+        greater than zero is an invalid_scale protocol error.
+
+        Update state.
+      </description>
+      <arg name="scale" type="fixed" summary="target scale factor, greater than 0"/>
+    </request>
+
+    <request name="set_opacity">
+      <description summary="set the target opacity">
+        Set the opacity of the node as a whole, from 0 (invisible, still
+        receives input) to 1 (as drawn by the client). A value outside that
+        range is an invalid_opacity protocol error.
+
+        Update state.
+      </description>
+      <arg name="opacity" type="fixed" summary="target opacity from 0 to 1"/>
+    </request>
+
+    <request name="set_clip">
+      <description summary="clip the content to a rounded rectangle">
+        Clip the node's content to a rounded rectangle, given relative to the
+        top-left corner of the box in unscaled box coordinates. Popups and
+        decorations are not clipped. Input outside the clip does not reach the
+        content.
+
+        The radii are clamped so that adjacent radii fit the side between them.
+        A width or height of 0 removes the clip. A negative size or radius is
+        an invalid_clip protocol error.
+
+        The clip is animated with the clip motion.
+
+        Update state.
+      </description>
+      <arg name="x" type="int" summary="x relative to the box's top-left corner"/>
+      <arg name="y" type="int" summary="y relative to the box's top-left corner"/>
+      <arg name="width" type="int" summary="clip width, 0 for no clip"/>
+      <arg name="height" type="int" summary="clip height, 0 for no clip"/>
+      <arg name="radius_top_left" type="fixed" summary="radius of the top-left corner"/>
+      <arg name="radius_top_right" type="fixed" summary="radius of the top-right corner"/>
+      <arg name="radius_bottom_right" type="fixed" summary="radius of the bottom-right corner"/>
+      <arg name="radius_bottom_left" type="fixed" summary="radius of the bottom-left corner"/>
+    </request>
+
+    <request name="show">
+      <description summary="show the node">
+        Show the node if it was hidden. Nodes start shown.
+
+        Update state.
+      </description>
+    </request>
+
+    <request name="hide">
+      <description summary="hide the node">
+        Hide the node: it is not drawn and receives no input. Its targets and
+        motion are kept; a property that is still moving jumps to its target.
+        Hiding is immediate; to fade a node out, the window manager animates
+        its opacity to 0 first.
+
+        Update state.
+      </description>
+    </request>
+
+    <request name="place_top">
+      <description summary="place the node above all other nodes">
+        Place the node above every other node in the stacking order.
+
+        Update state.
+      </description>
+    </request>
+
+    <request name="place_bottom">
+      <description summary="place the node below all other nodes">
+        Place the node below every other node in the stacking order.
+
+        Update state.
+      </description>
+    </request>
+
+    <request name="place_above">
+      <description summary="place the node directly above another">
+        Place the node directly above another node. Placing a node above itself
+        has no effect.
+
+        Given nodes A, B, C stacked in that order with C on top:
+        A.place_above(C) gives B, C, A; A.place_above(B) gives B, A, C.
+
+        Update state.
+      </description>
+      <arg name="other" type="object" interface="limen_node_v1" summary="the node to place above"/>
+    </request>
+
+    <request name="place_below">
+      <description summary="place the node directly below another">
+        Place the node directly below another node. Placing a node below itself
+        has no effect.
+
+        Given nodes A, B, C stacked in that order with C on top:
+        C.place_below(A) gives C, A, B; C.place_below(B) gives A, C, B.
+
+        Update state.
+      </description>
+      <arg name="other" type="object" interface="limen_node_v1" summary="the node to place below"/>
+    </request>
+
+    <request name="set_motion_spring">
+      <description summary="move the given properties with a spring">
+        Move the given properties to their targets with a damped spring of unit
+        mass. Stiffness is in 1/s squared; the damping ratio is 1 for a
+        critically damped spring (fastest without overshoot), below 1 for a
+        spring that overshoots, above 1 for a slower one. The spring keeps the
+        current velocity when a target changes mid-way.
+
+        A stiffness or damping ratio that is not greater than zero is an
+        invalid_motion protocol error.
+
+        Motion parameters apply to target changes made in the same update
+        (regardless of request order) and in later ones; a motion already
+        under way keeps its parameters until its target changes. In the
+        compositor's reduced-motion mode, the compositor may replace any
+        motion with an instant change or a short fade.
+
+        Update state.
+      </description>
+      <arg name="properties" type="uint" enum="property" summary="the properties to configure"/>
+      <arg name="stiffness" type="fixed" summary="spring stiffness, greater than 0"/>
+      <arg name="damping_ratio" type="fixed" summary="damping ratio, greater than 0"/>
+    </request>
+
+    <request name="set_motion_timed">
+      <description summary="move the given properties along a timed curve">
+        Move the given properties to their targets in a fixed time, along a
+        cubic Bézier easing curve from (0, 0) to (1, 1) with the control points
+        (x1, y1) and (x2, y2), as in CSS cubic-bezier(). (0, 0, 1, 1) is
+        linear. When a target changes mid-way, the motion starts again from the
+        current value; the velocity is not carried over.
+
+        x1 and x2 outside the range 0 to 1 are an invalid_motion protocol
+        error. A duration of 0 is the same as set_motion_instant.
+
+        The same rules as for set_motion_spring apply to when the parameters
+        take effect.
+
+        Update state.
+      </description>
+      <arg name="properties" type="uint" enum="property" summary="the properties to configure"/>
+      <arg name="duration" type="uint" summary="duration in milliseconds"/>
+      <arg name="x1" type="fixed" summary="x of the first control point, 0 to 1"/>
+      <arg name="y1" type="fixed" summary="y of the first control point"/>
+      <arg name="x2" type="fixed" summary="x of the second control point, 0 to 1"/>
+      <arg name="y2" type="fixed" summary="y of the second control point"/>
+    </request>
+
+    <request name="set_motion_instant">
+      <description summary="apply target changes of the given properties at once">
+        Apply target changes of the given properties in the frame the update
+        is applied, without motion. A motion under way for these properties
+        jumps to its target when its target next changes.
+
+        The same rules as for set_motion_spring apply to when the parameters
+        take effect.
+
+        Update state.
+      </description>
+      <arg name="properties" type="uint" enum="property" summary="the properties to configure"/>
+    </request>
+
+    <request name="begin_direct">
+      <description summary="take the position out of the compositor's motion">
+        Enter direct mode for the node's position, for a drag or a gesture.
+        When the update is applied, the node stops where it is drawn in that
+        frame, its velocity is dropped, and the compositor sends the
+        direct_started event with that position. From then on the position is
+        only changed by set_direct_position; position targets set meanwhile
+        are stored but not moved to.
+
+        Other properties keep moving to their targets as usual.
+
+        Making this request while the node is in direct mode is a direct_state
+        protocol error.
+
+        Update state.
+      </description>
+    </request>
+
+    <event name="direct_started">
+      <description summary="where the node stopped when direct mode began">
+        Sent once after begin_direct was applied, before the next update_start:
+        the position of the top-left corner of the box at the moment the node
+        left the compositor's motion. The window manager adds the pointer's
+        motion to it to compute direct positions.
+      </description>
+      <arg name="x" type="fixed" summary="x in global coordinates"/>
+      <arg name="y" type="fixed" summary="y in global coordinates"/>
+    </event>
+
+    <request name="set_direct_position">
+      <description summary="set the position directly">
+        Put the top-left corner of the box at the given position in the frame
+        the update is applied, without motion.
+
+        Making this request while the node is not in direct mode is a
+        direct_state protocol error. A begin_direct request earlier in the
+        same update counts.
+
+        Update state.
+      </description>
+      <arg name="x" type="fixed" summary="x in global coordinates"/>
+      <arg name="y" type="fixed" summary="y in global coordinates"/>
+    </request>
+
+    <request name="end_direct">
+      <description summary="give the position back to the compositor's motion">
+        Leave direct mode. The position moves from the last direct position to
+        the position target with the position motion. A spring starts with the
+        given velocity, so a flung window keeps its momentum; timed and instant
+        motion ignore it. The window manager normally sets the new position
+        target (where the window lands) in the same update.
+
+        Making this request while the node is not in direct mode is a
+        direct_state protocol error.
+
+        Update state.
+      </description>
+      <arg name="velocity_x" type="fixed" summary="horizontal velocity in logical pixels per second"/>
+      <arg name="velocity_y" type="fixed" summary="vertical velocity in logical pixels per second"/>
+    </request>
+  </interface>
+
+  <interface name="limen_decoration_v1" version="1">
+    <description summary="a window manager surface attached to a window">
+      A surface of the window manager (a frame, a title bar, a shadow) attached
+      to a window. It is part of the window's node: it moves, scales, fades and
+      stacks with it, and it is not clipped by the node's clip.
+
+      Drawing order of a window node, bottom to top: decorations placed below,
+      in creation order; the window content and its subsurfaces; decorations
+      placed above, in creation order; popups of the window.
+
+      A decoration is not shown until its surface has a buffer. The window
+      manager may attach material regions to it with limen_materials_v1, for
+      example glass behind a translucent window.
+    </description>
+
+    <enum name="error">
+      <entry name="no_commit" value="0"
+        summary="no wl_surface.commit between sync_next_commit and update_finish"/>
+    </enum>
+
+    <enum name="placement">
+      <entry name="below" value="0" summary="drawn below the window content"/>
+      <entry name="above" value="1" summary="drawn above the window content"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the decoration">
+        Detach the decoration from the window; it disappears with the next
+        frame. The wl_surface loses the role and may not be given another
+        role.
+      </description>
+    </request>
+
+    <request name="set_offset">
+      <description summary="place the decoration relative to the window">
+        Place the top-left corner of the decoration surface relative to the
+        top-left corner of the window's content, in unscaled logical pixels.
+        Offsets may be negative (a frame around the window starts above and
+        to the left of it). The default is 0, 0.
+
+        Update state.
+      </description>
+      <arg name="x" type="int" summary="x relative to the content's top-left corner"/>
+      <arg name="y" type="int" summary="y relative to the content's top-left corner"/>
+    </request>
+
+    <request name="sync_next_commit">
+      <description summary="apply the next commit together with the update">
+        Hold the next wl_surface.commit of the decoration surface and apply it
+        together with the rest of the current update. This is how a window and
+        its decoration change size as one: after a dimensions event, the
+        window manager redraws the decoration at the new size, makes this
+        request, commits the surface and finishes the update; the compositor
+        shows the window's new buffer and the new decoration in the same
+        frame.
+
+        The client must commit the surface after this request and before
+        update_finish; not doing so is a no_commit protocol error.
+
+        Update state.
+      </description>
+    </request>
+  </interface>
+
+  <interface name="limen_shell_surface_v1" version="1">
+    <description summary="a surface for the window manager's own interface">
+      A surface of the window manager that is not attached to a window: an
+      overview backdrop, a window switcher, labels. It is placed through its
+      node like a window and receives input like any other surface.
+    </description>
+
+    <enum name="error">
+      <entry name="node_exists" value="0"
+        summary="the shell surface already has a node object"/>
+      <entry name="no_commit" value="1"
+        summary="no wl_surface.commit between sync_next_commit and update_finish"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the shell surface">
+        The shell surface disappears with the next frame and its node becomes
+        inert. The wl_surface loses the role and may not be given another role.
+      </description>
+    </request>
+
+    <request name="get_node">
+      <description summary="get the shell surface's node">
+        Get the node through which the shell surface is placed. Making this
+        request twice is a node_exists protocol error. A shell surface without
+        a node is not shown.
+      </description>
+      <arg name="id" type="new_id" interface="limen_node_v1" summary="the new node"/>
+    </request>
+
+    <request name="sync_next_commit">
+      <description summary="apply the next commit together with the update">
+        Hold the next wl_surface.commit of the shell surface and apply it
+        together with the rest of the current update. The client must commit
+        the surface after this request and before update_finish; not doing so
+        is a no_commit protocol error.
+
+        Update state.
+      </description>
+    </request>
+  </interface>
+
+  <interface name="limen_output_v1" version="1">
+    <description summary="a logical output">
+      An area of the global logical coordinate space that is one output for
+      window management, usually one monitor. Outputs never overlap when an
+      update_start event is received.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the output object">
+        The window manager no longer uses this object. This should be done
+        after the removed event.
+      </description>
+    </request>
+
+    <event name="removed">
+      <description summary="the output is gone">
+        The output is no longer part of the window management space, for
+        example because the monitor was unplugged. No further events are sent
+        on this object and requests other than destroy are ignored. Nodes on
+        it stay where they are until the window manager moves them.
+      </description>
+    </event>
+
+    <event name="wl_output">
+      <description summary="the corresponding wl_output global">
+        The name of the wl_output global that corresponds to this output, as
+        advertised with wl_registry.global. Sent exactly once, before the first
+        update_start after the output event; the global is advertised before
+        this event. The wl_output global may be removed before the removed
+        event arrives.
+      </description>
+      <arg name="name" type="uint" summary="name of the wl_output global"/>
+    </event>
+
+    <event name="geometry">
+      <description summary="position and size of the output">
+        The area the output covers, in global logical coordinates. Width and
+        height are greater than zero. Sent when the output appears and whenever
+        the area changes.
+      </description>
+      <arg name="x" type="int" summary="x in global coordinates"/>
+      <arg name="y" type="int" summary="y in global coordinates"/>
+      <arg name="width" type="int" summary="width in logical pixels"/>
+      <arg name="height" type="int" summary="height in logical pixels"/>
+    </event>
+
+    <event name="scale">
+      <description summary="the output's scale">
+        The output's scale: physical pixels per logical pixel, possibly
+        fractional. Sent when the output appears and whenever it changes.
+      </description>
+      <arg name="scale" type="fixed" summary="physical pixels per logical pixel"/>
+    </event>
+
+    <event name="usable_area">
+      <description summary="the area left for windows">
+        The part of the output that layer surfaces do not reserve with their
+        exclusive zones, in global logical coordinates. The window manager
+        should lay out windows in it. Sent when the output appears and
+        whenever the area changes, for example when a bar appears.
+      </description>
+      <arg name="x" type="int" summary="x in global coordinates"/>
+      <arg name="y" type="int" summary="y in global coordinates"/>
+      <arg name="width" type="int" summary="width in logical pixels"/>
+      <arg name="height" type="int" summary="height in logical pixels"/>
+    </event>
+  </interface>
+
+  <interface name="limen_layer_v1" version="1">
+    <description summary="a layer-shell surface">
+      A zwlr_layer_surface_v1 of some client, for example the shell's bar.
+
+      The compositor arranges layer surfaces itself, by the layer-shell rules
+      (anchors, margins, exclusive zones), on their output, and reports the
+      result: the geometry event here and the usable_area event of the output.
+      The window manager can override where a layer surface goes with
+      set_position and can hide it, for example while a window is fullscreen.
+    </description>
+
+    <enum name="layer">
+      <entry name="background" value="0" summary="below everything, for wallpapers"/>
+      <entry name="bottom" value="1" summary="below all nodes"/>
+      <entry name="top" value="2" summary="above all nodes, for bars"/>
+      <entry name="overlay" value="3" summary="above everything else"/>
+    </enum>
+
+    <enum name="keyboard_interactivity">
+      <entry name="none" value="0" summary="the surface never takes keyboard focus"/>
+      <entry name="exclusive" value="1"
+        summary="the compositor gives it keyboard focus while it is mapped in the top or overlay layer"/>
+      <entry name="on_demand" value="2"
+        summary="the surface takes keyboard focus when the window manager gives it"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the layer object">
+        The window manager no longer uses this object. This should be done
+        after the closed event. A position override and a hidden state set on
+        it are dropped.
+      </description>
+    </request>
+
+    <event name="closed">
+      <description summary="the layer surface is gone">
+        The layer surface was destroyed or unmapped for good. No further
+        events are sent on this object and requests other than destroy are
+        ignored.
+      </description>
+    </event>
+
+    <event name="namespace">
+      <description summary="the layer surface's namespace">
+        The namespace the client gave the layer surface, for example "bar".
+        Sent once, before the first update_start after the layer event.
+      </description>
+      <arg name="namespace" type="string" summary="the namespace"/>
+    </event>
+
+    <event name="output">
+      <description summary="the output the layer surface is on">
+        The output the layer surface is on. Sent when the layer surface
+        appears and whenever it moves to another output.
+      </description>
+      <arg name="output" type="object" interface="limen_output_v1"
+        summary="the output"/>
+    </event>
+
+    <event name="layer">
+      <description summary="the layer of the layer surface">
+        The layer the surface is in. Sent when the layer surface appears and
+        whenever the client changes it.
+      </description>
+      <arg name="layer" type="uint" enum="layer" summary="the layer"/>
+    </event>
+
+    <event name="keyboard_interactivity">
+      <description summary="how the layer surface takes keyboard focus">
+        How the layer surface wants keyboard focus. Sent when the layer
+        surface appears and whenever the client changes it.
+      </description>
+      <arg name="interactivity" type="uint" enum="keyboard_interactivity"
+        summary="the keyboard interactivity"/>
+    </event>
+
+    <event name="geometry">
+      <description summary="where the layer surface is">
+        The final position and size of the layer surface in global logical
+        coordinates, after the compositor's arrangement and the window
+        manager's override. Sent when the layer surface appears and whenever
+        its position or size changes.
+      </description>
+      <arg name="x" type="int" summary="x in global coordinates"/>
+      <arg name="y" type="int" summary="y in global coordinates"/>
+      <arg name="width" type="int" summary="width in logical pixels"/>
+      <arg name="height" type="int" summary="height in logical pixels"/>
+    </event>
+
+    <request name="set_position">
+      <description summary="override the position of the layer surface">
+        Place the top-left corner of the layer surface at the given global
+        position instead of where the layer-shell rules put it. The size is
+        still the client's, and the exclusive zone still counts for the usable
+        area. The geometry event reports the result.
+
+        Update state.
+      </description>
+      <arg name="x" type="int" summary="x in global coordinates"/>
+      <arg name="y" type="int" summary="y in global coordinates"/>
+    </request>
+
+    <request name="clear_position">
+      <description summary="go back to the layer-shell arrangement">
+        Drop the override from set_position; the layer surface goes back to
+        where the layer-shell rules put it.
+
+        Update state.
+      </description>
+    </request>
+
+    <request name="show">
+      <description summary="show the layer surface">
+        Show the layer surface if the window manager hid it. Layer surfaces
+        start shown.
+
+        Update state.
+      </description>
+    </request>
+
+    <request name="hide">
+      <description summary="hide the layer surface">
+        Hide the layer surface: it is not drawn and receives no input. Its
+        exclusive zone still counts for the usable area.
+
+        Update state.
+      </description>
+    </request>
+  </interface>
+
+  <interface name="limen_seat_v1" version="1">
+    <description summary="a seat: keyboard focus, bindings, pointer operations">
+      One user's set of input devices. Through it the window manager routes
+      keyboard focus, defines key and pointer bindings, and runs pointer
+      operations for interactive moves and resizes.
+    </description>
+
+    <enum name="modifiers" bitfield="true">
+      <description summary="a set of keyboard modifiers">
+        Modifiers that must be held for a binding. The values are the xkb
+        modifier masks of the usual keymaps. Locked modifiers (caps lock, num
+        lock) are not part of this set and are ignored when matching.
+      </description>
+      <entry name="none" value="0" summary="no modifier"/>
+      <entry name="shift" value="1" summary="shift"/>
+      <entry name="ctrl" value="4" summary="control"/>
+      <entry name="mod1" value="8" summary="mod1, commonly alt"/>
+      <entry name="mod3" value="32" summary="mod3"/>
+      <entry name="mod4" value="64" summary="mod4, commonly super or logo"/>
+      <entry name="mod5" value="128" summary="mod5, commonly altgr"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the seat object">
+        The window manager no longer uses this object. This should be done
+        after the removed event. Bindings created from it become inert.
+      </description>
+    </request>
+
+    <event name="removed">
+      <description summary="the seat is gone">
+        The seat is no longer in use. No further events are sent on this
+        object and requests other than destroy are ignored.
+      </description>
+    </event>
+
+    <event name="wl_seat">
+      <description summary="the corresponding wl_seat global">
+        The name of the wl_seat global that corresponds to this seat. Sent
+        exactly once, before the first update_start after the seat event.
+      </description>
+      <arg name="name" type="uint" summary="name of the wl_seat global"/>
+    </event>
+
+    <request name="focus_window">
+      <description summary="give keyboard focus to a window">
+        Send keyboard input to the given window. The compositor also marks the
+        window activated.
+
+        Update state.
+      </description>
+      <arg name="window" type="object" interface="limen_window_v1" summary="the window to focus"/>
+    </request>
+
+    <request name="focus_shell_surface">
+      <description summary="give keyboard focus to a shell surface">
+        Send keyboard input to the given shell surface of the window manager.
+
+        Update state.
+      </description>
+      <arg name="shell_surface" type="object" interface="limen_shell_surface_v1"
+        summary="the shell surface to focus"/>
+    </request>
+
+    <request name="focus_layer">
+      <description summary="give keyboard focus to a layer surface">
+        Send keyboard input to the given layer surface. Ignored if the layer
+        surface's keyboard interactivity is none. A layer surface with
+        exclusive interactivity in the top or overlay layer keeps the focus
+        regardless of this request while it is mapped.
+
+        Update state.
+      </description>
+      <arg name="layer" type="object" interface="limen_layer_v1" summary="the layer surface to focus"/>
+    </request>
+
+    <request name="clear_focus">
+      <description summary="send keyboard input to no one">
+        Send keyboard input to no surface. Bindings still trigger.
+
+        Update state.
+      </description>
+    </request>
+
+    <event name="pointer_position">
+      <description summary="where the pointer is">
+        The pointer's position in global logical coordinates. Sent before an
+        update_start whenever the position changed since it was last sent. A
+        change of position alone does not start an update.
+      </description>
+      <arg name="x" type="fixed" summary="x in global coordinates"/>
+      <arg name="y" type="fixed" summary="y in global coordinates"/>
+    </event>
+
+    <event name="window_interaction">
+      <description summary="the user interacted with a window">
+        The user pressed a pointer button on, or touched, the given window or
+        one of its decorations. The window manager uses this for click to
+        focus and to raise windows.
+      </description>
+      <arg name="window" type="object" interface="limen_window_v1" summary="the window"/>
+    </event>
+
+    <event name="shell_surface_interaction">
+      <description summary="the user interacted with a shell surface">
+        The user pressed a pointer button on, or touched, the given shell
+        surface. The shell surface receives the input itself as well; this
+        event lets the window manager act on it inside an update.
+      </description>
+      <arg name="shell_surface" type="object" interface="limen_shell_surface_v1"
+        summary="the shell surface"/>
+    </event>
+
+    <request name="get_key_binding">
+      <description summary="define a key binding">
+        Define a binding for a keysym with an exact set of modifiers. The
+        binding does nothing until it is enabled.
+
+        A key press matches when either the keysym produced by the key under
+        the current layout and modifiers equals the given keysym and the
+        active modifiers, minus the ones xkb consumed to produce it, equal the
+        given modifiers; or the keysym at the key's first shift level in the
+        current layout equals the given keysym and the active modifiers equal
+        the given modifiers. This lets both "mod4 + exclam" and
+        "mod4 + shift + 1" be bound on a US layout.
+      </description>
+      <arg name="id" type="new_id" interface="limen_key_binding_v1" summary="the new key binding"/>
+      <arg name="keysym" type="uint" summary="an xkb keysym"/>
+      <arg name="modifiers" type="uint" enum="modifiers" summary="the modifiers that must be held"/>
+    </request>
+
+    <request name="get_pointer_binding">
+      <description summary="define a pointer binding">
+        Define a binding for a pointer button with an exact set of modifiers.
+        The button is a Linux input event code (for example BTN_LEFT, 0x110).
+        The binding does nothing until it is enabled.
+      </description>
+      <arg name="id" type="new_id" interface="limen_pointer_binding_v1"
+        summary="the new pointer binding"/>
+      <arg name="button" type="uint" summary="a Linux input event code"/>
+      <arg name="modifiers" type="uint" enum="modifiers" summary="the modifiers that must be held"/>
+    </request>
+
+    <request name="start_pointer_op">
+      <description summary="start an interactive pointer operation">
+        Start a pointer operation, for an interactive move or resize. During
+        it, no client has pointer focus on this seat, and the compositor sends
+        pointer_op_motion events as the pointer moves and pointer_op_release
+        when all buttons are released. The operation lasts until
+        end_pointer_op.
+
+        Ignored if an operation is already in progress on this seat.
+
+        Update state.
+      </description>
+    </request>
+
+    <event name="pointer_op_motion">
+      <description summary="pointer motion during the operation">
+        The pointer's total motion since the operation started, in logical
+        pixels. Several motions between two updates are merged into one event.
+      </description>
+      <arg name="dx" type="fixed" summary="total horizontal motion"/>
+      <arg name="dy" type="fixed" summary="total vertical motion"/>
+    </event>
+
+    <event name="pointer_op_release">
+      <description summary="all pointer buttons were released">
+        All pointer buttons were released during the operation. The velocity is
+        the compositor's estimate of the pointer's velocity at release, which
+        the window manager can pass on with limen_node_v1.end_direct. Sent at
+        most once per operation; motion events continue until end_pointer_op.
+      </description>
+      <arg name="velocity_x" type="fixed" summary="horizontal velocity in logical pixels per second"/>
+      <arg name="velocity_y" type="fixed" summary="vertical velocity in logical pixels per second"/>
+    </event>
+
+    <request name="end_pointer_op">
+      <description summary="end the pointer operation">
+        End the pointer operation; pointer focus returns to the surface under
+        the pointer. Ignored if no operation is in progress.
+
+        Update state.
+      </description>
+    </request>
+  </interface>
+
+  <interface name="limen_key_binding_v1" version="1">
+    <description summary="a key binding">
+      A key binding defined with limen_seat_v1.get_key_binding. While it is
+      enabled, a key press that matches it is not sent to the focused client;
+      the pressed event is sent instead, followed by an update. The compositor
+      processes no further input of the seat until that update is finished,
+      for at most a compositor-defined time.
+
+      Bindings do not trigger while the session is locked. If several enabled
+      bindings match one key press, the one created last triggers.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the key binding">
+        Remove the binding. If its key is held, the release is still swallowed
+        but no released event is sent.
+      </description>
+    </request>
+
+    <request name="enable">
+      <description summary="enable the binding">
+        Let the binding trigger, starting with the frame the update is applied.
+
+        Update state.
+      </description>
+    </request>
+
+    <request name="disable">
+      <description summary="disable the binding">
+        Stop the binding from triggering; it may be enabled again later. If its
+        key is held, the release is still swallowed and the released event is
+        still sent.
+
+        Update state.
+      </description>
+    </request>
+
+    <event name="pressed">
+      <description summary="the binding was triggered">
+        A key press matched the binding. Key repeat does not send this event
+        again.
+      </description>
+    </event>
+
+    <event name="released">
+      <description summary="the bound key was released">
+        The key that triggered the binding was released. This is sent when the
+        key is released even if the modifiers changed since the pressed event;
+        releasing only the modifiers does not send it. The key release is not
+        sent to any client.
+      </description>
+    </event>
+  </interface>
+
+  <interface name="limen_pointer_binding_v1" version="1">
+    <description summary="a pointer binding">
+      A pointer binding defined with limen_seat_v1.get_pointer_binding. While
+      it is enabled, a button press that matches it is not sent to the surface
+      under the pointer; the pressed event is sent instead, followed by an
+      update, and the compositor processes no further input of the seat until
+      that update is finished, for at most a compositor-defined time.
+
+      Bindings do not trigger while the session is locked. If several enabled
+      bindings match one button press, the one created last triggers.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the pointer binding">
+        Remove the binding. If its button is held, the release is still
+        swallowed but no released event is sent.
+      </description>
+    </request>
+
+    <request name="enable">
+      <description summary="enable the binding">
+        Let the binding trigger, starting with the frame the update is applied.
+
+        Update state.
+      </description>
+    </request>
+
+    <request name="disable">
+      <description summary="disable the binding">
+        Stop the binding from triggering; it may be enabled again later.
+
+        Update state.
+      </description>
+    </request>
+
+    <event name="pressed">
+      <description summary="the binding was triggered">
+        A button press matched the binding. A window manager typically starts
+        a pointer operation in response, to move or resize the window under
+        the pointer.
+      </description>
+    </event>
+
+    <event name="released">
+      <description summary="the bound button was released">
+        The button that triggered the binding was released, even if the
+        modifiers changed since the pressed event. The release is not sent to
+        any client.
+      </description>
+    </event>
+  </interface>
+</protocol>

@@ -1,0 +1,34 @@
+[package]
+name = "limen-protocols"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "The limen_* Wayland protocols of VictiDE, as XML and generated Rust bindings"
+repository = "https://github.com/VictiDE/limen-protocols"
+readme = "README.md"
+keywords = ["wayland", "protocol", "victide"]
+categories = ["gui", "api-bindings"]
+include = ["src/**", "xml/**", "docs/**", "README.md", "LICENSE"]
+
+[features]
+default = []
+# Client-side bindings (for metator, scaena and other clients), on wayland-client.
+client = ["dep:wayland-client", "dep:wayland-backend", "dep:wayland-scanner", "dep:bitflags"]
+# Server-side bindings (for limen), on wayland-server.
+server = ["dep:wayland-server", "dep:wayland-backend", "dep:wayland-scanner", "dep:bitflags"]
+
+# The version floors match the ones smithay 0.7.0 and wayland-protocols 0.32.8
+# declare, so a compositor using smithay resolves to one copy of each crate.
+[dependencies]
+wayland-backend = { version = "0.3.10", optional = true }
+wayland-scanner = { version = "0.31.6", optional = true }
+wayland-client = { version = "0.31.10", optional = true }
+wayland-server = { version = "0.31.9", optional = true }
+bitflags = { version = "2", optional = true }
+
+[dev-dependencies]
+roxmltree = "0.21"
+
+[package.metadata.docs.rs]
+all-features = true

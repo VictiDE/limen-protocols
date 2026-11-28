@@ -1,0 +1,238 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="limen_materials_v1">
+  <copyright>
+    SPDX-FileCopyrightText: © 2026 The VictiDE authors
+    SPDX-License-Identifier: MIT
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to
+    deal in the Software without restriction, including without limitation the
+    rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+    sell copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+    IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="compositor-drawn materials (glass) under surfaces">
+    This protocol lets a client ask the compositor to draw a material, such as
+    blurred and refracting glass, under parts of its surface. Only the
+    compositor knows what is behind a surface in the current frame, so it draws
+    the effect in the same frame the surface is shown in.
+
+    A surface declares a list of regions. Each region is a rounded rectangle
+    with its own material parameters. The compositor draws each region under
+    the surface's content: the surface's own pixels are drawn on top, so a
+    client that wants to see the material leaves those pixels transparent or
+    translucent.
+
+    Region state is double-buffered and applied on wl_surface.commit, like the
+    surface's other state.
+
+    The key words "must", "must not", "required", "shall", "shall not",
+    "should", "should not", "recommended", "may", and "optional" in this
+    document are to be interpreted as described in IETF RFC 2119.
+  </description>
+
+  <interface name="limen_material_manager_v1" version="1">
+    <description summary="material global">
+      The global through which clients attach materials to their surfaces. Any
+      client may bind it.
+    </description>
+
+    <enum name="error">
+      <entry name="already_exists" value="0"
+        summary="the surface already has a limen_surface_materials_v1 object"/>
+    </enum>
+
+    <enum name="contrast">
+      <entry name="normal" value="0"
+        summary="materials are drawn as their parameters say"/>
+      <entry name="high" value="1"
+        summary="high-contrast mode: materials are drawn as opaque fills"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Destroy the manager object. Objects created through it are not
+        affected.
+      </description>
+    </request>
+
+    <request name="get_surface_materials">
+      <description summary="get the materials object of a surface">
+        Create the object that holds the material regions of the given
+        surface. A surface may have at most one such object at a time; asking
+        for a second one is an already_exists protocol error.
+      </description>
+      <arg name="id" type="new_id" interface="limen_surface_materials_v1"
+        summary="the new materials object"/>
+      <arg name="surface" type="object" interface="wl_surface"
+        summary="the surface"/>
+    </request>
+
+    <event name="contrast">
+      <description summary="the compositor's contrast mode">
+        Whether the compositor is in high-contrast mode. In that mode every
+        region is drawn as an opaque fill instead of glass, in a colour the
+        compositor chooses (it may use the region's tint colour at full
+        opacity), so text drawn by the client stays readable. Clients may
+        adapt their own colours to it.
+
+        Sent once after the global is bound, and again whenever the mode
+        changes.
+      </description>
+      <arg name="contrast" type="uint" enum="contrast" summary="the contrast mode"/>
+    </event>
+  </interface>
+
+  <interface name="limen_surface_materials_v1" version="1">
+    <description summary="the material regions of one surface">
+      The list of material regions of one wl_surface, in drawing order: a
+      region created later is drawn above the regions created before it.
+      Every region of a surface samples the same backdrop, which is what is
+      drawn behind the surface in this frame (for a subsurface, that includes
+      its parent and the subsurfaces below it); overlapping regions do not see
+      each other.
+
+      Regions are given in surface-local logical coordinates and are clipped
+      to the surface's size. They move, scale and fade with the surface, for
+      example when the window manager animates the node the surface belongs
+      to.
+
+      If the wl_surface is destroyed, this object and its regions become inert.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="remove all materials from the surface">
+        Destroy this object. All of the surface's regions are removed with the
+        next wl_surface.commit, and region objects created from it become
+        inert. Afterwards, a new materials object may be created for the
+        surface.
+      </description>
+    </request>
+
+    <request name="get_region">
+      <description summary="add a region">
+        Add a new region to the surface, above the existing ones. It takes
+        effect with the next wl_surface.commit. A new region has an empty shape
+        and draws nothing until set_rounded_rect is made. Its parameters start
+        at zero: no blur, no refraction, no frost, no tint and no rim light.
+      </description>
+      <arg name="id" type="new_id" interface="limen_material_region_v1"
+        summary="the new region"/>
+    </request>
+  </interface>
+
+  <interface name="limen_material_region_v1" version="1">
+    <description summary="one region with one material">
+      A rounded rectangle on a surface and the material drawn in it. Every
+      request on this interface is double-buffered: it takes effect with the
+      next wl_surface.commit of the surface (for a synchronized subsurface,
+      when its cached state is applied).
+
+      Lengths are in surface-local logical pixels. Amounts are fractions from
+      0 to 1. Colours are sRGB-encoded with straight (not premultiplied)
+      alpha; each channel is a 32-bit value where 0 means 0% and 0xffffffff
+      means 100%. The compositor converts them to its linear working space.
+    </description>
+
+    <enum name="error">
+      <entry name="invalid_shape" value="0"
+        summary="a negative width, height or corner radius"/>
+      <entry name="invalid_value" value="1"
+        summary="a parameter outside its valid range"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="remove the region">
+        Remove the region from the surface with the next wl_surface.commit.
+      </description>
+    </request>
+
+    <request name="set_rounded_rect">
+      <description summary="set the shape of the region">
+        Set the region's shape: a rectangle with rounded corners, in
+        surface-local logical coordinates. The radii are clamped so that
+        adjacent radii fit the side between them. A width or height of 0 makes
+        the region draw nothing. A negative width, height or radius is an
+        invalid_shape protocol error.
+      </description>
+      <arg name="x" type="int" summary="x in surface-local coordinates"/>
+      <arg name="y" type="int" summary="y in surface-local coordinates"/>
+      <arg name="width" type="int" summary="width in logical pixels"/>
+      <arg name="height" type="int" summary="height in logical pixels"/>
+      <arg name="radius_top_left" type="fixed" summary="radius of the top-left corner"/>
+      <arg name="radius_top_right" type="fixed" summary="radius of the top-right corner"/>
+      <arg name="radius_bottom_right" type="fixed" summary="radius of the bottom-right corner"/>
+      <arg name="radius_bottom_left" type="fixed" summary="radius of the bottom-left corner"/>
+    </request>
+
+    <request name="set_blur">
+      <description summary="set the blur strength">
+        Blur the backdrop with a Gaussian of the given standard deviation in
+        logical pixels, as CSS backdrop-filter: blur() does. 0 means no blur. A
+        negative value is an invalid_value protocol error. The compositor may
+        limit very large values.
+      </description>
+      <arg name="radius" type="fixed" summary="standard deviation in logical pixels"/>
+    </request>
+
+    <request name="set_refraction">
+      <description summary="set the refraction at the edge">
+        Bend the backdrop near the region's edge, as a glass slab with a
+        rounded rim does. Within a band of the given width along the edge, the
+        backdrop is displaced towards the inside of the region, by up to depth
+        logical pixels at the very edge and by nothing at the inner side of
+        the band. A depth or width of 0 means no refraction. Negative values
+        are an invalid_value protocol error.
+      </description>
+      <arg name="depth" type="fixed" summary="largest displacement in logical pixels"/>
+      <arg name="width" type="fixed" summary="width of the refracting band in logical pixels"/>
+    </request>
+
+    <request name="set_frost">
+      <description summary="set the frost amount">
+        Mix a fine, static grain and light diffusion into the material, as
+        frosted glass has, from 0 (clear glass) to 1 (fully frosted). A value
+        outside that range is an invalid_value protocol error.
+      </description>
+      <arg name="amount" type="fixed" summary="frost amount from 0 to 1"/>
+    </request>
+
+    <request name="set_tint">
+      <description summary="set the tint colour and amount">
+        Tint the material with a colour. The tint is mixed over the blurred
+        backdrop with the factor alpha * amount, so 0 leaves the backdrop
+        untouched and 1 replaces it with the colour. The colour also guides the
+        opaque fill in high-contrast mode. An amount outside 0 to 1 is an
+        invalid_value protocol error.
+      </description>
+      <arg name="red" type="uint" summary="red, 32-bit, sRGB-encoded"/>
+      <arg name="green" type="uint" summary="green, 32-bit, sRGB-encoded"/>
+      <arg name="blue" type="uint" summary="blue, 32-bit, sRGB-encoded"/>
+      <arg name="alpha" type="uint" summary="alpha, 32-bit, straight"/>
+      <arg name="amount" type="fixed" summary="tint amount from 0 to 1"/>
+    </request>
+
+    <request name="set_rim_light">
+      <description summary="set the rim light">
+        Draw a thin highlight along the inside of the region's edge, as light
+        catching the rim of glass. Intensity goes from 0 (none) to 1 (full);
+        width is in logical pixels. An intensity outside 0 to 1 or a negative
+        width is an invalid_value protocol error.
+      </description>
+      <arg name="intensity" type="fixed" summary="rim light intensity from 0 to 1"/>
+      <arg name="width" type="fixed" summary="rim width in logical pixels"/>
+    </request>
+  </interface>
+</protocol>

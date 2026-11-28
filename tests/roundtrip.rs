@@ -1,0 +1,613 @@
+// SPDX-FileCopyrightText: © 2026 The VictiDE authors
+// SPDX-License-Identifier: MIT
+
+//! In-process round trips: a wayland-server display in a thread and a
+//! wayland-client connection, joined by a socketpair. The server here is a
+//! test double that records what it receives; it is not limen.
+
+#![cfg(all(feature = "client", feature = "server"))]
+
+use std::os::unix::net::UnixStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+/// Runs a server display with the given globals in a thread until `stop` is
+/// set, then returns its state.
+struct TestServer<S> {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<S>>,
+}
+
+impl<S: Send + 'static> TestServer<S> {
+    fn start(
+        state: S,
+        setup: impl FnOnce(&wayland_server::DisplayHandle) + Send + 'static,
+        sockets: Vec<UnixStream>,
+    ) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let thread = thread::spawn(move || {
+            let mut state = state;
+            let mut display = wayland_server::Display::<S>::new().expect("cannot create display");
+            let mut handle = display.handle();
+            setup(&handle);
+            for socket in sockets {
+                handle
+                    .insert_client(socket, Arc::new(NoClientData))
+                    .expect("cannot insert client");
+            }
+            while !thread_stop.load(Ordering::Acquire) {
+                display.dispatch_clients(&mut state).expect("dispatch failed");
+                display.flush_clients().expect("flush failed");
+                thread::sleep(Duration::from_millis(1));
+            }
+            state
+        });
+        TestServer {
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    fn finish(mut self) -> S {
+        self.stop.store(true, Ordering::Release);
+        self.thread.take().unwrap().join().expect("server thread panicked")
+    }
+}
+
+impl<S> Drop for TestServer<S> {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+struct NoClientData;
+
+impl wayland_server::backend::ClientData for NoClientData {}
+
+mod materials {
+    use super::*;
+
+    use limen_protocols::materials::{client, server};
+    use wayland_client::protocol::{wl_compositor, wl_registry, wl_surface};
+    use wayland_client::{Connection, Dispatch, QueueHandle, WEnum, globals::GlobalListContents};
+    use wayland_server::protocol::{wl_compositor as s_wl_compositor, wl_surface as s_wl_surface};
+
+    use client::limen_material_manager_v1::{self as c_manager, LimenMaterialManagerV1};
+    use client::limen_material_region_v1::LimenMaterialRegionV1;
+    use client::limen_surface_materials_v1::LimenSurfaceMaterialsV1;
+    use server::limen_material_manager_v1 as s_manager;
+    use server::limen_material_region_v1 as s_region;
+    use server::limen_surface_materials_v1 as s_materials;
+
+    /// One region as the test server sees it.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    struct Region {
+        rect: (i32, i32, i32, i32),
+        radii: [f64; 4],
+        blur: f64,
+        refraction: (f64, f64),
+        frost: f64,
+        tint: (u32, u32, u32, u32, f64),
+        rim_light: (f64, f64),
+    }
+
+    /// Double-buffered like a compositor would: requests go to `pending`,
+    /// wl_surface.commit moves it to `committed`.
+    #[derive(Default)]
+    struct Server {
+        pending: Option<Region>,
+        committed: Vec<Region>,
+        commits: u32,
+    }
+
+    impl wayland_server::GlobalDispatch<s_wl_compositor::WlCompositor, ()> for Server {
+        fn bind(
+            _: &mut Self,
+            _: &wayland_server::DisplayHandle,
+            _: &wayland_server::Client,
+            resource: wayland_server::New<s_wl_compositor::WlCompositor>,
+            _: &(),
+            init: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            init.init(resource, ());
+        }
+    }
+
+    impl wayland_server::Dispatch<s_wl_compositor::WlCompositor, ()> for Server {
+        fn request(
+            _: &mut Self,
+            _: &wayland_server::Client,
+            _: &s_wl_compositor::WlCompositor,
+            request: s_wl_compositor::Request,
+            _: &(),
+            _: &wayland_server::DisplayHandle,
+            init: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            if let s_wl_compositor::Request::CreateSurface { id } = request {
+                init.init(id, ());
+            }
+        }
+    }
+
+    impl wayland_server::Dispatch<s_wl_surface::WlSurface, ()> for Server {
+        fn request(
+            state: &mut Self,
+            _: &wayland_server::Client,
+            _: &s_wl_surface::WlSurface,
+            request: s_wl_surface::Request,
+            _: &(),
+            _: &wayland_server::DisplayHandle,
+            _: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            if let s_wl_surface::Request::Commit = request {
+                state.commits += 1;
+                if let Some(region) = state.pending.take() {
+                    state.committed.push(region);
+                }
+            }
+        }
+    }
+
+    impl wayland_server::GlobalDispatch<s_manager::LimenMaterialManagerV1, ()> for Server {
+        fn bind(
+            _: &mut Self,
+            _: &wayland_server::DisplayHandle,
+            _: &wayland_server::Client,
+            resource: wayland_server::New<s_manager::LimenMaterialManagerV1>,
+            _: &(),
+            init: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            let manager = init.init(resource, ());
+            manager.contrast(s_manager::Contrast::Normal);
+        }
+    }
+
+    impl wayland_server::Dispatch<s_manager::LimenMaterialManagerV1, ()> for Server {
+        fn request(
+            _: &mut Self,
+            _: &wayland_server::Client,
+            _: &s_manager::LimenMaterialManagerV1,
+            request: s_manager::Request,
+            _: &(),
+            _: &wayland_server::DisplayHandle,
+            init: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            match request {
+                s_manager::Request::GetSurfaceMaterials { id, surface: _ } => {
+                    init.init(id, ());
+                }
+                s_manager::Request::Destroy => {}
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    impl wayland_server::Dispatch<s_materials::LimenSurfaceMaterialsV1, ()> for Server {
+        fn request(
+            state: &mut Self,
+            _: &wayland_server::Client,
+            _: &s_materials::LimenSurfaceMaterialsV1,
+            request: s_materials::Request,
+            _: &(),
+            _: &wayland_server::DisplayHandle,
+            init: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            if let s_materials::Request::GetRegion { id } = request {
+                init.init(id, ());
+                state.pending = Some(Region::default());
+            }
+        }
+    }
+
+    impl wayland_server::Dispatch<s_region::LimenMaterialRegionV1, ()> for Server {
+        fn request(
+            state: &mut Self,
+            _: &wayland_server::Client,
+            _: &s_region::LimenMaterialRegionV1,
+            request: s_region::Request,
+            _: &(),
+            _: &wayland_server::DisplayHandle,
+            _: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            let region = state.pending.get_or_insert_with(Region::default);
+            match request {
+                s_region::Request::SetRoundedRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    radius_top_left,
+                    radius_top_right,
+                    radius_bottom_right,
+                    radius_bottom_left,
+                } => {
+                    region.rect = (x, y, width, height);
+                    region.radii = [
+                        radius_top_left,
+                        radius_top_right,
+                        radius_bottom_right,
+                        radius_bottom_left,
+                    ];
+                }
+                s_region::Request::SetBlur { radius } => region.blur = radius,
+                s_region::Request::SetRefraction { depth, width } => region.refraction = (depth, width),
+                s_region::Request::SetFrost { amount } => region.frost = amount,
+                s_region::Request::SetTint {
+                    red,
+                    green,
+                    blue,
+                    alpha,
+                    amount,
+                } => {
+                    region.tint = (red, green, blue, alpha, amount);
+                }
+                s_region::Request::SetRimLight { intensity, width } => region.rim_light = (intensity, width),
+                s_region::Request::Destroy => {}
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct Client {
+        contrast: Option<c_manager::Contrast>,
+    }
+
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Client {
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<LimenMaterialManagerV1, ()> for Client {
+        fn event(
+            state: &mut Self,
+            _: &LimenMaterialManagerV1,
+            event: c_manager::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let c_manager::Event::Contrast {
+                contrast: WEnum::Value(contrast),
+            } = event
+            {
+                state.contrast = Some(contrast);
+            }
+        }
+    }
+
+    wayland_client::delegate_noop!(Client: ignore wl_compositor::WlCompositor);
+    wayland_client::delegate_noop!(Client: ignore wl_surface::WlSurface);
+    wayland_client::delegate_noop!(Client: LimenSurfaceMaterialsV1);
+    wayland_client::delegate_noop!(Client: LimenMaterialRegionV1);
+
+    #[test]
+    fn one_region_reaches_the_server() {
+        let (client_socket, server_socket) = UnixStream::pair().unwrap();
+        let server = TestServer::start(
+            Server::default(),
+            |handle| {
+                handle.create_global::<Server, s_wl_compositor::WlCompositor, ()>(6, ());
+                handle.create_global::<Server, s_manager::LimenMaterialManagerV1, ()>(1, ());
+            },
+            vec![server_socket],
+        );
+
+        let conn = Connection::from_socket(client_socket).unwrap();
+        let (globals, mut queue) = wayland_client::globals::registry_queue_init::<Client>(&conn).unwrap();
+        let qh = queue.handle();
+        let mut client = Client::default();
+
+        let compositor: wl_compositor::WlCompositor = globals.bind(&qh, 1..=6, ()).unwrap();
+        let manager: LimenMaterialManagerV1 = globals.bind(&qh, 1..=1, ()).unwrap();
+        let surface = compositor.create_surface(&qh, ());
+        let materials = manager.get_surface_materials(&surface, &qh, ());
+        let region = materials.get_region(&qh, ());
+        region.set_rounded_rect(10, 20, 300, 40, 12.0, 12.0, 0.0, 6.5);
+        region.set_blur(24.5);
+        region.set_refraction(8.0, 16.25);
+        region.set_frost(0.25);
+        region.set_tint(0x1000_0000, 0x2000_0000, 0x3000_0000, 0xffff_ffff, 0.5);
+        region.set_rim_light(0.75, 1.5);
+        surface.commit();
+        queue.roundtrip(&mut client).unwrap();
+
+        assert_eq!(client.contrast, Some(c_manager::Contrast::Normal));
+
+        let server = server.finish();
+        assert_eq!(server.commits, 1);
+        assert!(server.pending.is_none(), "the region was not applied on commit");
+        assert_eq!(
+            server.committed,
+            vec![Region {
+                rect: (10, 20, 300, 40),
+                radii: [12.0, 12.0, 0.0, 6.5],
+                blur: 24.5,
+                refraction: (8.0, 16.25),
+                frost: 0.25,
+                tint: (0x1000_0000, 0x2000_0000, 0x3000_0000, 0xffff_ffff, 0.5),
+                rim_light: (0.75, 1.5),
+            }]
+        );
+    }
+}
+
+mod window_management {
+    use super::*;
+
+    use limen_protocols::window_management::{client, server};
+    use wayland_client::protocol::wl_registry;
+    use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, globals::GlobalListContents};
+    use wayland_server::Resource;
+
+    use client::limen_node_v1::{self as c_node, LimenNodeV1};
+    use client::limen_window_manager_v1::{self as c_manager, LimenWindowManagerV1};
+    use client::limen_window_v1::{self as c_window, LimenWindowV1};
+    use server::limen_node_v1 as s_node;
+    use server::limen_window_manager_v1 as s_manager;
+    use server::limen_window_v1 as s_window;
+
+    /// A window manager compositor double: one window, one update, and a log
+    /// of what the window manager asked for.
+    #[derive(Default)]
+    struct Server {
+        bound: bool,
+        in_update: bool,
+        log: Vec<String>,
+    }
+
+    impl wayland_server::GlobalDispatch<s_manager::LimenWindowManagerV1, ()> for Server {
+        fn bind(
+            state: &mut Self,
+            handle: &wayland_server::DisplayHandle,
+            client: &wayland_server::Client,
+            resource: wayland_server::New<s_manager::LimenWindowManagerV1>,
+            _: &(),
+            init: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            let manager = init.init(resource, ());
+            if state.bound {
+                manager.post_error(s_manager::Error::AlreadyBound, "a window manager is already bound");
+                return;
+            }
+            state.bound = true;
+            let window = client
+                .create_resource::<s_window::LimenWindowV1, (), Self>(handle, manager.version(), ())
+                .unwrap();
+            manager.window(&window);
+            window.identifier("w1".into());
+            window.app_id(Some("foot".into()));
+            window.title(None);
+            window.dimensions(800, 600);
+            state.in_update = true;
+            manager.update_start();
+        }
+    }
+
+    impl wayland_server::Dispatch<s_manager::LimenWindowManagerV1, ()> for Server {
+        fn request(
+            state: &mut Self,
+            _: &wayland_server::Client,
+            manager: &s_manager::LimenWindowManagerV1,
+            request: s_manager::Request,
+            _: &(),
+            _: &wayland_server::DisplayHandle,
+            _: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            if let s_manager::Request::UpdateFinish = request {
+                if !state.in_update {
+                    manager.post_error(s_manager::Error::SequenceOrder, "no update in progress");
+                    return;
+                }
+                state.in_update = false;
+                state.log.push("update_finish".into());
+            }
+        }
+    }
+
+    impl wayland_server::Dispatch<s_window::LimenWindowV1, ()> for Server {
+        fn request(
+            state: &mut Self,
+            _: &wayland_server::Client,
+            _: &s_window::LimenWindowV1,
+            request: s_window::Request,
+            _: &(),
+            _: &wayland_server::DisplayHandle,
+            init: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            match request {
+                s_window::Request::ProposeSize { width, height } => {
+                    state.log.push(format!("propose_size {width}x{height}"));
+                }
+                s_window::Request::GetNode { id } => {
+                    init.init(id, ());
+                    state.log.push("get_node".into());
+                }
+                other => state.log.push(format!("window {other:?}")),
+            }
+        }
+    }
+
+    impl wayland_server::Dispatch<s_node::LimenNodeV1, ()> for Server {
+        fn request(
+            state: &mut Self,
+            _: &wayland_server::Client,
+            _: &s_node::LimenNodeV1,
+            request: s_node::Request,
+            _: &(),
+            _: &wayland_server::DisplayHandle,
+            _: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            let entry = match request {
+                s_node::Request::SetPosition { x, y } => format!("set_position {x},{y}"),
+                s_node::Request::SetMotionSpring {
+                    properties,
+                    stiffness,
+                    damping_ratio,
+                } => {
+                    let properties = properties.into_result().unwrap();
+                    format!("spring {} {stiffness} {damping_ratio}", properties.bits())
+                }
+                other => format!("node {other:?}"),
+            };
+            state.log.push(entry);
+        }
+    }
+
+    /// A minimal window manager: proposes a size and places the one window.
+    #[derive(Default)]
+    struct Wm {
+        windows: Vec<LimenWindowV1>,
+        app_ids: Vec<Option<String>>,
+        dimensions: Option<(i32, i32)>,
+        nodes: Vec<LimenNodeV1>,
+        updates: u32,
+    }
+
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Wm {
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<LimenWindowManagerV1, ()> for Wm {
+        fn event(
+            state: &mut Self,
+            manager: &LimenWindowManagerV1,
+            event: c_manager::Event,
+            _: &(),
+            _: &Connection,
+            qh: &QueueHandle<Self>,
+        ) {
+            match event {
+                c_manager::Event::Window { id } => state.windows.push(id),
+                c_manager::Event::UpdateStart => {
+                    state.updates += 1;
+                    for window in &state.windows {
+                        window.propose_size(640, 480);
+                        let node = window.get_node(qh, ());
+                        node.set_position(100, -50);
+                        node.set_motion_spring(c_node::Property::Position | c_node::Property::Size, 800.0, 1.0);
+                        state.nodes.push(node);
+                    }
+                    manager.update_finish();
+                }
+                _ => {}
+            }
+        }
+
+        wayland_client::event_created_child!(Wm, LimenWindowManagerV1, [
+            c_manager::EVT_WINDOW_OPCODE => (LimenWindowV1, ()),
+        ]);
+    }
+
+    impl Dispatch<LimenWindowV1, ()> for Wm {
+        fn event(
+            state: &mut Self,
+            _: &LimenWindowV1,
+            event: c_window::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                c_window::Event::AppId { app_id } => state.app_ids.push(app_id),
+                c_window::Event::Dimensions { width, height } => state.dimensions = Some((width, height)),
+                _ => {}
+            }
+        }
+    }
+
+    wayland_client::delegate_noop!(Wm: ignore LimenNodeV1);
+
+    #[test]
+    fn one_update_reaches_the_server() {
+        let (client_socket, server_socket) = UnixStream::pair().unwrap();
+        let server = TestServer::start(
+            Server::default(),
+            |handle| {
+                handle.create_global::<Server, s_manager::LimenWindowManagerV1, ()>(1, ());
+            },
+            vec![server_socket],
+        );
+
+        let conn = Connection::from_socket(client_socket).unwrap();
+        let (globals, mut queue) = wayland_client::globals::registry_queue_init::<Wm>(&conn).unwrap();
+        let qh = queue.handle();
+        let mut wm = Wm::default();
+        let _manager: LimenWindowManagerV1 = globals.bind(&qh, 1..=1, ()).unwrap();
+
+        // The first roundtrip delivers the window and update_start; the
+        // second makes sure the server has processed the reply.
+        queue.roundtrip(&mut wm).unwrap();
+        queue.roundtrip(&mut wm).unwrap();
+
+        assert_eq!(wm.updates, 1);
+        assert_eq!(wm.windows.len(), 1);
+        assert_eq!(wm.app_ids, vec![Some("foot".to_string())]);
+        assert_eq!(wm.dimensions, Some((800, 600)));
+
+        let server = server.finish();
+        assert_eq!(
+            server.log,
+            [
+                "propose_size 640x480",
+                "get_node",
+                "set_position 100,-50",
+                "spring 3 800 1",
+                "update_finish"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_second_window_manager_gets_already_bound() {
+        let (first_client, first_server) = UnixStream::pair().unwrap();
+        let (second_client, second_server) = UnixStream::pair().unwrap();
+        let server = TestServer::start(
+            Server::default(),
+            |handle| {
+                handle.create_global::<Server, s_manager::LimenWindowManagerV1, ()>(1, ());
+            },
+            vec![first_server, second_server],
+        );
+
+        let first = Connection::from_socket(first_client).unwrap();
+        let (first_globals, mut first_queue) = wayland_client::globals::registry_queue_init::<Wm>(&first).unwrap();
+        let mut first_wm = Wm::default();
+        let _first_manager: LimenWindowManagerV1 = first_globals.bind(&first_queue.handle(), 1..=1, ()).unwrap();
+        first_queue.roundtrip(&mut first_wm).unwrap();
+
+        let second = Connection::from_socket(second_client).unwrap();
+        let (second_globals, mut second_queue) = wayland_client::globals::registry_queue_init::<Wm>(&second).unwrap();
+        let mut second_wm = Wm::default();
+        let second_manager: LimenWindowManagerV1 = second_globals.bind(&second_queue.handle(), 1..=1, ()).unwrap();
+        assert!(second_queue.roundtrip(&mut second_wm).is_err());
+
+        let error = second
+            .protocol_error()
+            .expect("the second window manager got no protocol error");
+        assert_eq!(error.code, s_manager::Error::AlreadyBound as u32);
+        assert_eq!(error.object_id, second_manager.id().protocol_id());
+        assert_eq!(error.object_interface, "limen_window_manager_v1");
+        assert!(first.protocol_error().is_none());
+
+        server.finish();
+    }
+}

@@ -1,0 +1,185 @@
+# limen_window_management_v1
+
+The protocol between `limen` and the one window manager (`metator`). The XML in `xml/limen-window-management-v1.xml` is the protocol; this page explains the model behind it. It started from river's `river-window-management-v1` (MIT, copyright Isaac Freund; the notice is kept in the XML) and promises no compatibility with it.
+
+## Objects
+
+| Interface | Created by | What it is |
+|---|---|---|
+| `limen_window_manager_v1` | the global | the update sequence; announces windows, outputs, seats and layers |
+| `limen_window_v1` | `manager.window` event | a toplevel: what the client says about itself, and what the WM tells it |
+| `limen_node_v1` | `window.get_node`, `shell_surface.get_node` | what is placed: targets, motion, stacking, clip, direct mode |
+| `limen_decoration_v1` | `window.get_decoration` | a WM surface attached to a window (frame, title bar, shadow) |
+| `limen_shell_surface_v1` | `manager.get_shell_surface` | a WM surface placed on its own (overview backdrop, switcher) |
+| `limen_output_v1` | `manager.output` event | an output: geometry, scale, usable area |
+| `limen_layer_v1` | `manager.layer` event | a layer-shell surface of some client (the bar) |
+| `limen_seat_v1` | `manager.seat` event | keyboard focus, bindings, pointer operations |
+| `limen_key_binding_v1` | `seat.get_key_binding` | keysym + modifiers → pressed / released |
+| `limen_pointer_binding_v1` | `seat.get_pointer_binding` | button + modifiers → pressed / released |
+
+### Requests and events
+
+- **limen_window_manager_v1**: requests `stop`, `destroy`, `update_finish`, `update_dirty`, `get_shell_surface`, `exit_session`; events `finished`, `update_start`, `window`, `output`, `seat`, `layer`, `session_locked`, `session_unlocked`.
+- **limen_window_v1**: requests `destroy`, `set_decoration_mode`, `close`, `propose_size`, `set_states`, `get_node`, `get_decoration`; events `closed`, `identifier`, `app_id`, `title`, `parent`, `size_hints`, `dimensions`, `decoration_hint`, `move_requested`, `resize_requested`, `maximize_requested`, `unmaximize_requested`, `fullscreen_requested`, `exit_fullscreen_requested`, `minimize_requested`.
+- **limen_node_v1**: requests `destroy`, `set_position`, `set_size`, `set_scale`, `set_opacity`, `set_clip`, `show`, `hide`, `place_top`, `place_bottom`, `place_above`, `place_below`, `set_motion_spring`, `set_motion_timed`, `set_motion_instant`, `begin_direct`, `set_direct_position`, `end_direct`; event `direct_started`.
+- **limen_decoration_v1**: requests `destroy`, `set_offset`, `sync_next_commit`.
+- **limen_shell_surface_v1**: requests `destroy`, `get_node`, `sync_next_commit`.
+- **limen_output_v1**: request `destroy`; events `removed`, `wl_output`, `geometry`, `scale`, `usable_area`.
+- **limen_layer_v1**: requests `destroy`, `set_position`, `clear_position`, `show`, `hide`; events `closed`, `namespace`, `output`, `layer`, `keyboard_interactivity`, `geometry`.
+- **limen_seat_v1**: requests `destroy`, `focus_window`, `focus_shell_surface`, `focus_layer`, `clear_focus`, `get_key_binding`, `get_pointer_binding`, `start_pointer_op`, `end_pointer_op`; events `removed`, `wl_seat`, `pointer_position`, `window_interaction`, `shell_surface_interaction`, `pointer_op_motion`, `pointer_op_release`.
+- **limen_key_binding_v1**, **limen_pointer_binding_v1**: requests `destroy`, `enable`, `disable`; events `pressed`, `released`.
+
+## The update sequence
+
+There is one kind of sequence, the **update**:
+
+1. limen sends every change since the last update as events (new windows, titles, new content sizes, outputs, layer geometry, a triggered binding, pointer motion during a drag), then `update_start`.
+2. The WM makes the requests it wants (targets, motion, focus, proposed sizes, bindings, decoration offsets), then `update_finish`.
+3. limen applies everything from that update at once, together with one frame. New targets start moving in that frame; proposed sizes and states go out to the windows as configures.
+4. When something new happens, back to 1. The WM can ask for an update with `update_dirty` when something limen does not know about (a timer, a shell command) should change the state.
+
+limen sends state events only between `update_finish` and the next `update_start`, so the WM's picture of the world does not change while it is working on an update. There is never more than one update in flight.
+
+Requests marked "update state" in the XML may only be made inside an update. Making one outside is the `sequence_order` error on the manager. Object creation (`get_*`), destructors, `stop`, `update_dirty` and `exit_session` may be made at any time.
+
+### Why one sequence and not river's two
+
+river splits the loop into a *manage* sequence (state that goes to windows: sizes, focus) and a *render* sequence (state that only affects the picture: positions, stacking), because in river the WM itself must reposition everything once the windows have answered with their new sizes, in the same frame, to be frame-perfect.
+
+In limen the compositor does the moving. The WM sets a target and the motion parameters once and limen gets the node there; when the window answers a proposed size later, the box follows the new size with the size motion. So there is nothing that has to be re-sent per frame, and the one remaining case where the WM must react to a new size in the same frame — redrawing a decoration — is handled by holding the window's buffer (below). One sequence is simpler for both sides, and the river split can still be added in a v2 if it turns out to be needed.
+
+### What limen holds back, and what it never waits for
+
+limen never waits for the WM inside its frame loop: while an update is in progress it keeps presenting frames with the previous state and keeps running motion going. It holds back only these, each for at most a limen-defined timeout:
+
+- **The first configure of a new window**, until the update that announced it is finished, so the window opens at the size and with the states the WM chose.
+- **A window buffer with a new size**, until the update that reported it with `dimensions` is finished. That gives the WM the chance to redraw the decoration at the new size; see "Resizing a window and its decoration as one".
+- **Input after a triggered binding**, until the update that reported it is finished, so the WM can change focus or bindings without racing later key presses.
+
+If the WM does not finish an update within a much longer timeout, limen may post `unresponsive` and disconnect it.
+
+## Nodes, targets and motion
+
+A node is a window (with its popups and decorations) or a shell surface. Its **box** is a position and a size in global logical coordinates. The WM sets targets:
+
+| Request | Target | Notes |
+|---|---|---|
+| `set_position` | top-left corner of the box | for a window, the content's corner; decorations sit around it |
+| `set_size` | box size | `0×0` (default): follow the size the content commits |
+| `set_scale` | scale factor around the box's top-left | the window keeps its size, only the picture scales (overview) |
+| `set_opacity` | 0 to 1 | the node as a whole, decorations included |
+| `set_clip` | rounded rectangle relative to the box | clips content only, not decorations or popups |
+
+and how each property gets there:
+
+- `set_motion_spring(properties, stiffness, damping_ratio)`: a damped spring with unit mass; damping ratio 1 is critical. Springs keep their velocity when a target changes mid-way, so a retarget is smooth.
+- `set_motion_timed(properties, duration, x1, y1, x2, y2)`: a fixed duration along a CSS-style cubic Bézier. A retarget starts again from the current value.
+- `set_motion_instant(properties)`: no motion.
+
+`properties` is a bitfield of `position`, `size`, `scale`, `opacity` and `clip`. Motion parameters are node state like the targets: they apply to target changes in the same update (whatever the order of the requests) and later ones, and a motion already under way keeps its parameters until its target changes. A property's first value is applied without motion, since there is nothing to move from. In reduced-motion mode limen may replace any motion with an instant change or a short fade.
+
+The WM should think of a node's box as "where it should end up", and of motion as "how it gets there". Layouts in metator return rectangles and never animate.
+
+### Size: proposed vs target
+
+A window has two sizes the WM can influence:
+
+- `limen_window_v1.propose_size` tells the client what size to be. The client picks its own size (a terminal rounds to its cell grid) and limen reports it with `dimensions`.
+- `limen_node_v1.set_size` sets the box on screen.
+
+The normal case for a window is to use only `propose_size` and leave the box following the content: when the new buffer arrives, the box moves from the old size to the new with the size motion. An explicit box size is for special cases; whenever the box and the committed size differ, limen fits the content (and its decorations) into the box by scaling, which is fine for a moment of motion and blurry if it stays.
+
+### Stacking
+
+All nodes are in one stacking order, changed with `place_top`, `place_bottom`, `place_above` and `place_below`. A new node starts at the top. Layer surfaces are outside it: background and bottom layers below every node, top and overlay layers above. To show a fullscreen window over the bar, the WM hides the bar's layer (`limen_layer_v1.hide`).
+
+### Direct mode
+
+For a drag or a gesture the WM takes a node's position out of the springs:
+
+1. A binding or `move_requested` arrives; the WM calls `seat.start_pointer_op` and `node.begin_direct` in one update.
+2. limen freezes the node where it is drawn in that frame and sends `direct_started(x, y)`.
+3. During the drag, limen sends `pointer_op_motion(dx, dy)` (total motion since the start, merged between updates) in each update; the WM answers with `set_direct_position(start + delta)`. Each position appears in the frame its update is applied in.
+4. On release limen sends `pointer_op_release(velocity_x, velocity_y)` with its estimate of the pointer's velocity. The WM decides where the window lands, and in one update calls `set_position` (the landing target), `end_direct(velocity_x, velocity_y)` and `seat.end_pointer_op`. A spring starts from the last direct position with that velocity, so the window keeps its momentum.
+
+Only the position is in direct mode; other properties keep following their targets. `direct_state` is the error for direct requests in the wrong state.
+
+## Decorations
+
+A decoration is a WM surface attached to a window with `window.get_decoration(surface, below | above)`. It is part of the window's node: it moves, scales, fades and stacks with it and is not clipped by `set_clip`. `set_offset` places it relative to the top-left corner of the window's content (negative offsets for a frame that surrounds the window). Drawing order inside a window node, bottom to top: decorations below (in creation order), the content and its subsurfaces, decorations above, popups.
+
+### Resizing a window and its decoration as one
+
+They are surfaces of two processes. The sequence:
+
+1. The WM proposes a size in an update.
+2. The client commits a buffer with its new size. limen holds that buffer (it keeps showing the old one) and sends `dimensions(w, h)` and `update_start`.
+3. The WM redraws the decoration for `w × h`, calls `decoration.sync_next_commit`, commits the decoration surface, and calls `update_finish`.
+4. limen shows the window's new buffer and the decoration's new buffer in the same frame.
+
+If the WM takes too long, limen shows the window's buffer anyway after its timeout and the decoration catches up. Committing the decoration is required after `sync_next_commit` and before `update_finish` (`no_commit` error). The same sync is available to shell surfaces.
+
+## Outputs and layers
+
+`limen_output_v1` reports `wl_output` (the global's name, to match with the wl_output the WM binds), `geometry` (global logical area), `scale` (physical pixels per logical pixel, fractional) and `usable_area` (the area left after layer surfaces' exclusive zones; where the WM lays out windows).
+
+Layer surfaces are arranged by limen itself, by the layer-shell rules. The WM is told what each one is (`namespace`, `output`, `layer`, `keyboard_interactivity`) and where limen put it (`geometry`, sent again whenever it changes). The WM can override the position with `set_position` (and drop the override with `clear_position`), and hide or show it. A hidden layer surface keeps its exclusive zone. Keyboard focus: `exclusive` surfaces in the top or overlay layer take focus by themselves; `on_demand` surfaces get it through `seat.focus_layer`.
+
+This answers the open question in the architecture: layers are part of this protocol, with limen doing the layer-shell arithmetic, because the WM needs the result (the usable area) but has no reason to reimplement the rules.
+
+## Seats, focus and bindings
+
+- Focus: `focus_window`, `focus_shell_surface`, `focus_layer`, `clear_focus`. limen derives the activated state of windows from focus.
+- `window_interaction` and `shell_surface_interaction` tell the WM about clicks and touches, for click-to-focus. `pointer_position` is sent with each update when it changed, but a pointer move alone starts no update.
+- Key bindings: `get_key_binding(keysym, modifiers)`, then `enable` in an update. A matching press goes to the binding instead of the focused client and produces `pressed`, then an update; the release produces `released`. Matching is described in the XML: the produced keysym with consumed modifiers removed, or the level-1 keysym with exact modifiers, so both `mod4+exclam` and `mod4+shift+1` work. Modifier values are the usual xkb masks (`shift` 1, `ctrl` 4, `mod1` 8, `mod4` 64, ...).
+- Pointer bindings: the same with a Linux button code (`BTN_LEFT` = 0x110).
+- No binding triggers while the session is locked; focus requests are ignored while locked, and focus returns to what the WM last asked for on unlock.
+
+## Ownership and lifetime
+
+- **One window manager.** Binding the global while it is bound (by the same or another client) is the `already_bound` error. limen should advertise the global only to the client it trusts as the WM; how is limen's policy (for example, only the client it started itself).
+- **Restart.** When the WM disconnects or stops, windows keep their positions, stacking and focus. New windows that appear while no WM is bound are placed by a minimal fallback policy of limen's own, which this protocol does not specify. A new WM that binds gets every current window, output, seat and layer in its first update. A node obtained for a window that is already shown keeps the window's current values, so the new WM's first targets animate from where things are instead of jumping.
+- **Removal.** `closed` (windows, layers) and `removed` (outputs, seats) mean the compositor sends nothing more and ignores requests other than `destroy` on that object and its children. The client should destroy them.
+- **Coordinates** are global logical pixels unless said otherwise; decoration offsets and clips are in unscaled box coordinates.
+
+## Errors
+
+| Interface | Error | When |
+|---|---|---|
+| manager | `already_bound` | the global is bound a second time |
+| manager | `sequence_order` | update state outside an update, or `update_finish` with none in progress |
+| manager | `role` | a surface given to `get_shell_surface` / `get_decoration` already has a role or a buffer |
+| manager | `unresponsive` | an update was not finished within limen's long timeout |
+| window | `node_exists` | `get_node` twice |
+| window | `invalid_size` | negative proposed size |
+| node | `invalid_size`, `invalid_scale`, `invalid_opacity`, `invalid_clip`, `invalid_motion` | values outside their ranges |
+| node | `direct_state` | `begin_direct` twice, or `set_direct_position` / `end_direct` outside direct mode |
+| decoration, shell surface | `no_commit` | no commit between `sync_next_commit` and `update_finish` |
+| shell surface | `node_exists` | `get_node` twice |
+
+## What the first milestone uses
+
+The thin slice needs this subset; limen should accept every other request and may ignore it until it is implemented (never post an error for something valid that it does not do yet):
+
+- manager: binding exclusivity, `update_start` / `update_finish`, `update_dirty`, `window`, `output`, `seat`, `layer`;
+- window: `identifier`, `app_id`, `title`, `size_hints`, `dimensions`, `decoration_hint`, `closed`; `close`, `propose_size`, `set_decoration_mode`, `get_node`, `get_decoration`;
+- node: `set_position`, `set_size`, `place_top`, `show`, `hide`, `set_motion_spring`, `set_motion_instant`;
+- decoration: `set_offset`, `sync_next_commit`;
+- output: everything;
+- layer: `namespace`, `output`, `layer`, `geometry`, `closed`;
+- seat and key bindings: `wl_seat`, `focus_window`, `clear_focus`, `get_key_binding`, `enable`, `disable`, `pressed`, `released`.
+
+Specified now, implemented later: `set_scale`, `set_opacity`, `set_clip`, timed motion, direct mode and pointer operations, pointer bindings, shell surfaces, the layer overrides and layer focus, interaction and pointer-position events, `parent`, `set_states` and the move / resize / maximize / fullscreen / minimize requests, session lock events, `exit_session`.
+
+## Deferred, not in the XML
+
+Left out because the right shape is not known yet; each can be added to v1 later with `since="2"`.
+
+- Direct mode for scale and opacity, touchpad gestures (swipe, pinch) and touch operations; the overview gesture will need them.
+- An event when a node's motion has settled, and open and close animations (start values for a new node, keeping a closed window's last frame).
+- The WM overriding an output's usable area, and layer surfaces as nodes (animating the bar).
+- A way to put a material on an application window by rule. Until then the WM can attach a decoration below the window and give that decoration a material region (`limen_materials_v1`), which puts glass behind a translucent window.
+- Cursor control during pointer operations, pointer warping, cursor theme.
+- Window menu requests, window capabilities, configure bounds, the client's PID, tearing hints, capture session counts.
+- Key repeat for bindings, bindings that work while locked, bindings by keycode.
+- How decorations are fitted while a box is being resized (they are scaled with the content for now; nine-slice stretching may follow).
