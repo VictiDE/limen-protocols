@@ -98,6 +98,7 @@ From metator's needs (its `docs/architecture.md`: touchpad scrolling of the stri
 - `limen_window_manager_v1.get_group` and `limen_node_v1.set_group` (with the `invalid_group` error): a node with only a position, added to its members' positions, so one direct position per update scrolls a strip and one `end_direct` hands it to a spring; destroying it folds its offset into its members.
 - `limen_window_v1.pid(pid, uid, gid)`: the client's credentials, before the first update, not for sandboxed clients; X11 windows carry xwayland-satellite's.
 - `limen_seat_v1.keyboard_layouts`, `keyboard_layout_name`, `keyboard_layout` and `set_keyboard_layout`: the keymap's layouts, the active one, switching.
+- `limen_node_v1.set_output(output, area)` with the `confine_area` enum (output, usable area): a node (or every member of a group) drawn and hit only within that output, cut at its edge, popups excepted; for keeping a scrolling strip on its monitor.
 - `limen_output_v1.primary`: whether the output is the primary one (the user's choice, else the one at the layout's origin), where the WM's first workspace and unplaced new windows go; sent first and on change.
 
 ### Third revision (2026-11-30)

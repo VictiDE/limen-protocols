@@ -299,12 +299,14 @@
         hands the whole group to its spring (scrolling a strip of columns).
 
         Of the limen_node_v1 requests, a group takes set_position, the motion
-        requests for the position, begin_direct, set_direct_position and
-        end_direct (and sends direct_started), all as for other nodes; its
+        requests for the position, begin_direct, set_direct_position,
+        end_direct (and sends direct_started) and set_output, all as for
+        other nodes; its
         position starts at 0, 0. The other requests (size, scale, opacity,
         clip, show, hide, stacking) are accepted and change nothing; a group
         is not in the stacking order and takes no input. set_group on a group
-        is an invalid_group protocol error: groups do not nest.
+        is an invalid_group protocol error: groups do not nest. A group
+        takes set_output too: its members are confined to that output.
 
         The group takes effect with the next update_finish, like any new
         node. Destroying it takes its nodes out of the group, each keeping
@@ -1068,6 +1070,45 @@
       </description>
       <arg name="group" type="object" interface="limen_node_v1" allow-null="true"
         summary="the group, or null to leave the current one"/>
+    </request>
+
+    <enum name="confine_area">
+      <entry name="output" value="0" summary="the whole output"/>
+      <entry name="usable_area" value="1"
+        summary="the output's usable area: what layer surfaces' exclusive zones leave"/>
+    </enum>
+
+    <request name="set_output">
+      <description summary="confine the node to an output">
+        Draw the node only inside the given output's area (or its usable
+        area), and let it take input only there: a part outside is cut at
+        the output's edge and is visible on no other output, whatever its
+        position, also while it moves with a spring, a timed curve or in
+        direct mode. This is how a window manager keeps a workspace's strip
+        of columns on its monitor while it scrolls: set it once on the
+        strip's group (limen_window_manager_v1.get_group) and every member
+        is confined; a member's own confinement and its group's both apply.
+
+        What is confined: the window's content, its subsurfaces and its
+        decorations, with their glass (limen_materials_v1 regions are cut
+        like the surfaces; what a blurred region shows near the edge may
+        still come from beyond it), a shell surface, a view. What is not:
+        the window's popups (and decorations' and shell surfaces'), which
+        may reach past the edge so that a menu near it stays usable. A part
+        that is cut away is drawn nowhere, hides nothing, takes no input,
+        does not make the window enter the other output, and a window cut
+        away entirely gets frame callbacks as a hidden one does. A window
+        capture is not affected: it shows the whole window.
+
+        The confinement follows the output's area as it changes. An output
+        that left the layout confines to nothing until the window manager
+        sets another. Null removes the confinement.
+
+        Update state.
+      </description>
+      <arg name="output" type="object" interface="limen_output_v1" allow-null="true"
+        summary="the output to confine the node to, or null for none"/>
+      <arg name="area" type="uint" enum="confine_area" summary="the whole output or its usable area"/>
     </request>
 
     <request name="set_motion_spring">
