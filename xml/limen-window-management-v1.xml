@@ -636,9 +636,39 @@
 
     <event name="minimize_requested">
       <description summary="the window asks to be minimized">
-        The window asked to be minimized. The window manager may hide its
-        node, or do anything else, or ignore it.
+        The window asked to be minimized. The compositor does nothing about
+        it by itself: the window manager may hide its node (and tell the
+        window nothing; there is no minimized state), do anything else, or
+        ignore it.
       </description>
+    </event>
+
+    <event name="activation_requested">
+      <description summary="the window asks to be activated">
+        The window asked to be activated with a token the compositor
+        accepts, for example an xdg_activation_v1 token that another client
+        got for a recent input event while it had keyboard focus (a launcher
+        starting the app, a link opened from a chat). The window manager may
+        focus it, mark it urgent itself, or ignore it; the compositor changes
+        nothing by itself. The seat is that of the input event, if known.
+
+        A request with a token the compositor does not accept (stale, made
+        without a user's input, or by a client that had no focus) is not
+        reported as this event; the window becomes urgent instead.
+      </description>
+      <arg name="seat" type="object" interface="limen_seat_v1" allow-null="true"
+        summary="the seat of the input that led to the request, or null"/>
+    </event>
+
+    <event name="urgent">
+      <description summary="whether the window asks for attention">
+        The window asks for the user's attention (1) or no longer does (0).
+        A window becomes urgent when it asks to be activated without a token
+        the compositor accepts (see activation_requested); it stops being
+        urgent when it gets keyboard focus. Sent when the window appears
+        only if it is urgent then, and whenever it changes.
+      </description>
+      <arg name="urgent" type="uint" summary="1 if the window asks for attention, 0 if not"/>
     </event>
   </interface>
 
@@ -1453,6 +1483,40 @@
       <arg name="y" type="fixed" summary="y in global coordinates"/>
     </event>
 
+    <enum name="pointer_tracking">
+      <entry name="none" value="0" summary="the window under the pointer is not reported"/>
+      <entry name="windows" value="1"
+        summary="a change of the window under the pointer is reported and starts an update"/>
+    </enum>
+
+    <request name="set_pointer_tracking">
+      <description summary="choose what pointer changes start an update">
+        With windows, the compositor reports the window under the pointer
+        with pointer_window, and a change of it starts an update, as for
+        focus follows mouse. The default is none. Switching to windows
+        reports the window under the pointer at once, in the next update.
+
+        Update state.
+      </description>
+      <arg name="mode" type="uint" enum="pointer_tracking" summary="the tracking mode"/>
+    </request>
+
+    <event name="pointer_window">
+      <description summary="the window under the pointer">
+        The window under the pointer changed: the window whose node (content,
+        decorations or popups) is topmost at the pointer as drawn, or null if
+        there is none (only layer surfaces, shell surfaces or the
+        background). The change may come from the pointer moving or from
+        what is drawn under it moving, appearing or going.
+
+        Sent only while pointer tracking is windows, before an update_start,
+        and that change alone starts an update. During a pointer operation
+        no change is reported.
+      </description>
+      <arg name="window" type="object" interface="limen_window_v1" allow-null="true"
+        summary="the window under the pointer, or null"/>
+    </event>
+
     <event name="window_interaction">
       <description summary="the user interacted with a window">
         The user pressed a pointer button on, or touched, the given window or
@@ -1516,8 +1580,11 @@
         Start a pointer operation, for an interactive move or resize. During
         it, no client has pointer focus on this seat, and the compositor sends
         pointer_op_motion events as the pointer moves and pointer_op_release
-        when all buttons are released. The operation lasts until
-        end_pointer_op.
+        when all buttons are released. If no button is held when the update
+        that starts the operation is applied (for example a move_requested
+        whose button was already released), pointer_op_release, with a
+        velocity of 0, is sent at once, before the next update_start. The
+        operation lasts until end_pointer_op.
 
         Ignored if an operation is already in progress on this seat.
 
@@ -1653,7 +1720,17 @@
         A button press matched the binding. A window manager typically starts
         a pointer operation in response, to move or resize the window under
         the pointer.
+
+        The event says what was under the pointer at the press, as drawn in
+        the frame on screen then (not where nodes are going): the window
+        whose node (content, decorations or popups) is topmost at that point,
+        or null if there is none (only layer surfaces, shell surfaces or the
+        background), and the pointer's position in global coordinates.
       </description>
+      <arg name="window" type="object" interface="limen_window_v1" allow-null="true"
+        summary="the window under the pointer, or null"/>
+      <arg name="x" type="fixed" summary="pointer x in global coordinates"/>
+      <arg name="y" type="fixed" summary="pointer y in global coordinates"/>
     </event>
 
     <event name="released">
