@@ -20,13 +20,13 @@ The protocol between `limen` and the one window manager (`metator`). The XML in 
 ### Requests and events
 
 - **limen_window_manager_v1**: requests `stop`, `destroy`, `update_finish`, `update_dirty`, `get_shell_surface`, `exit_session`; events `finished`, `update_start`, `window`, `output`, `seat`, `layer`, `session_locked`, `session_unlocked`.
-- **limen_window_v1**: requests `destroy`, `set_decoration_mode`, `close`, `propose_size`, `set_states`, `get_node`, `get_decoration`; events `closed`, `identifier`, `app_id`, `title`, `parent`, `size_hints`, `dimensions`, `decoration_hint`, `current_node`, `current_clip`, `move_requested`, `resize_requested`, `maximize_requested`, `unmaximize_requested`, `fullscreen_requested`, `exit_fullscreen_requested`, `minimize_requested`.
+- **limen_window_v1**: requests `destroy`, `set_decoration_mode`, `close`, `propose_size`, `set_states`, `get_node`, `get_decoration`; events `closed`, `identifier`, `app_id`, `title`, `parent`, `size_hints`, `dimensions`, `decoration_hint`, `current_node`, `current_clip`, `activation_requested`, `urgent`, `move_requested`, `resize_requested`, `maximize_requested`, `unmaximize_requested`, `fullscreen_requested`, `exit_fullscreen_requested`, `minimize_requested`.
 - **limen_node_v1**: requests `destroy`, `set_position`, `set_size`, `set_scale`, `set_opacity`, `set_clip`, `show`, `hide`, `place_top`, `place_bottom`, `place_above`, `place_below`, `set_motion_spring`, `set_motion_timed`, `set_motion_instant`, `begin_direct`, `set_direct_position`, `end_direct`; event `direct_started`.
-- **limen_decoration_v1**: requests `destroy`, `set_offset`, `sync_next_commit`.
-- **limen_shell_surface_v1**: requests `destroy`, `get_node`, `sync_next_commit`.
+- **limen_decoration_v1**: requests `destroy`, `set_offset`, `get_popup`, `sync_next_commit`.
+- **limen_shell_surface_v1**: requests `destroy`, `get_node`, `get_popup`, `sync_next_commit`.
 - **limen_output_v1**: request `destroy`; events `removed`, `wl_output`, `name`, `identity`, `geometry`, `scale`, `usable_area`.
 - **limen_layer_v1**: requests `destroy`, `set_position`, `clear_position`, `show`, `hide`; events `closed`, `namespace`, `output`, `layer`, `keyboard_interactivity`, `geometry`.
-- **limen_seat_v1**: requests `destroy`, `focus_window`, `focus_shell_surface`, `focus_layer`, `clear_focus`, `get_key_binding`, `get_pointer_binding`, `start_pointer_op`, `end_pointer_op`; events `removed`, `wl_seat`, `focused_window`, `pointer_position`, `window_interaction`, `shell_surface_interaction`, `pointer_op_motion`, `pointer_op_release`.
+- **limen_seat_v1**: requests `destroy`, `focus_window`, `focus_shell_surface`, `focus_layer`, `clear_focus`, `get_key_binding`, `get_pointer_binding`, `set_pointer_tracking`, `start_pointer_op`, `end_pointer_op`; events `removed`, `wl_seat`, `focused_window`, `pointer_position`, `pointer_window`, `window_interaction`, `shell_surface_interaction`, `pointer_op_motion`, `pointer_op_release`.
 - **limen_key_binding_v1**, **limen_pointer_binding_v1**: requests `destroy`, `enable`, `disable`; events `pressed`, `released`.
 
 ## The update sequence
@@ -130,7 +130,11 @@ They are surfaces of two processes. The sequence:
 3. The WM redraws the decoration for `w × h`, calls `decoration.sync_next_commit`, commits the decoration surface, and calls `update_finish`.
 4. limen shows the window's new buffer and the decoration's new buffer in the same frame.
 
-If the WM takes too long, limen shows the window's buffer anyway after its timeout and the decoration catches up. Committing the decoration is required after `sync_next_commit` and before `update_finish` (`no_commit` error). The same sync is available to shell surfaces.
+If the WM takes too long, limen shows the window's buffer anyway after its timeout and the decoration catches up.
+
+### Popups of WM surfaces
+
+A decoration or a shell surface can be the parent of an `xdg_popup` (a window menu, a tooltip on a title bar, a switcher's context menu), as with layer-shell: the WM makes the popup with a null parent, calls `decoration.get_popup(popup)` or `shell_surface.get_popup(popup)`, and then commits the popup. The anchor rectangle is relative to that surface; limen keeps the popup inside the output as the positioner allows. The popup is drawn with the node (moving, scaling and fading with it, above all of the node, not clipped); input on a decoration's popup counts as input on the window. A popup that already has a parent is `invalid_popup`. Committing the decoration is required after `sync_next_commit` and before `update_finish` (`no_commit` error). The same sync is available to shell surfaces.
 
 ## Outputs and layers
 
@@ -144,8 +148,11 @@ This answers the open question in the architecture: layers are part of this prot
 
 - Focus: `focus_window`, `focus_shell_surface`, `focus_layer`, `clear_focus`. limen derives the activated state of windows from focus. A focused window is activated in its next configure (for a new window, its first), but gets the keyboard only once it has committed a buffer. Hiding a node does not move focus. `focused_window`, in the first update only, says which window the focus is on (null if none).
 - `window_interaction` and `shell_surface_interaction` tell the WM about clicks and touches, for click-to-focus. `pointer_position` is sent with each update when it changed, but a pointer move alone starts no update.
+- Focus follows mouse: `set_pointer_tracking(windows)` makes limen report the window under the pointer (`pointer_window`, null over layers, shell surfaces and the background) whenever it changes, from pointer motion or from what moves under it, each change starting an update; nothing is reported during a pointer operation.
+- Activation: a window that asks to be activated (xdg-activation) with a token limen accepts (made with the serial of a recent input event while the requesting client had the keyboard, used within 10 s) is reported with `activation_requested(seat)`; the WM decides. A request limen does not accept makes the window `urgent(1)` until it gets keyboard focus (`urgent(0)`).
 - Key bindings: `get_key_binding(keysym, modifiers)`, then `enable` in an update. A matching press goes to the binding instead of the focused client and produces `pressed`, then an update; the release produces `released`. Only the key that completes the binding is withheld: the modifier keys before it reach the focused client, and their release goes to whatever has focus then. Matching is described in the XML: the produced keysym with consumed modifiers removed, or the level-1 keysym with exact modifiers, so both `mod4+exclam` and `mod4+shift+1` work. Active modifiers are xkb's effective ones without lock and mod2; consumed ones are xkb's default (`XKB_CONSUMED_MODE_XKB`) mode. Modifier values are the usual xkb masks (`shift` 1, `ctrl` 4, `mod1` 8, `mod4` 64, ...).
-- Pointer bindings: the same with a Linux button code (`BTN_LEFT` = 0x110).
+- Pointer bindings: the same with a Linux button code (`BTN_LEFT` = 0x110). `pressed` carries the window under the pointer at the press (as drawn, null if none) and the pointer's position, so the WM needs no hit test of its own against targets that are still moving.
+- Pointer operations: if no button is held when `start_pointer_op` is applied (a `move_requested` whose button is already up), `pointer_op_release` with velocity 0 comes at once, so the operation can end.
 - No binding triggers while the session is locked; focus requests are ignored while locked, and focus returns to what the WM last asked for on unlock.
 
 ## Ownership and lifetime
@@ -201,5 +208,6 @@ Left out because the right shape is not known yet. Until the first VictiDE relea
 - A way to put a material on an application window by rule. Until then the WM can attach a decoration below the window and give that decoration a material region (`limen_materials_v1`), which puts glass behind a translucent window.
 - Cursor control during pointer operations, pointer warping, cursor theme.
 - Window menu requests, window capabilities, configure bounds, the client's PID, tearing hints, capture session counts.
+- A minimized state: `minimize_requested` is reported, but limen does nothing about it and there is no state to tell the window; a WM hides the node if it wants to.
 - Key repeat for bindings, bindings that work while locked, bindings by keycode.
 - How decorations are fitted while a box is being resized (they are scaled with the content for now; nine-slice stretching may follow).

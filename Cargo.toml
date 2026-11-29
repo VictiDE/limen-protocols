@@ -14,9 +14,9 @@ include = ["src/**", "xml/**", "docs/**", "README.md", "LICENSE"]
 [features]
 default = []
 # Client-side bindings (for metator, scaena and other clients), on wayland-client.
-client = ["dep:wayland-client", "dep:wayland-backend", "dep:wayland-scanner", "dep:bitflags"]
+client = ["dep:wayland-client", "dep:wayland-backend", "dep:wayland-scanner", "dep:bitflags", "dep:wayland-protocols", "wayland-protocols/client"]
 # Server-side bindings (for limen), on wayland-server.
-server = ["dep:wayland-server", "dep:wayland-backend", "dep:wayland-scanner", "dep:bitflags"]
+server = ["dep:wayland-server", "dep:wayland-backend", "dep:wayland-scanner", "dep:bitflags", "dep:wayland-protocols", "wayland-protocols/server"]
 
 # The version floors match the ones smithay 0.7.0 and wayland-protocols 0.32.8
 # declare, so a compositor using smithay resolves to one copy of each crate.
@@ -25,6 +25,8 @@ wayland-backend = { version = "0.3.10", optional = true }
 wayland-scanner = { version = "0.31.6", optional = true }
 wayland-client = { version = "0.31.10", optional = true }
 wayland-server = { version = "0.31.9", optional = true }
+# xdg_popup, which window-manager surfaces can be the parent of.
+wayland-protocols = { version = "0.32.8", optional = true, default-features = false }
 bitflags = { version = "2", optional = true }
 
 [dev-dependencies]

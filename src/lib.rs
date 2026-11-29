@@ -27,7 +27,8 @@ pub mod xml {
 }
 
 // Generates `client` and `server` modules for one protocol XML, the same way
-// `wayland-protocols` does. The `include_str!` constants in `xml` make Cargo
+// `wayland-protocols` does. xdg-shell is in scope, for arguments of type
+// `xdg_popup` (taken from `wayland-protocols`, the copy smithay uses). The `include_str!` constants in `xml` make Cargo
 // rebuild the crate when an XML file changes.
 macro_rules! limen_protocol {
     ($path:literal) => {
@@ -46,9 +47,11 @@ macro_rules! limen_protocol {
                 //! Client-side API of this protocol.
                 use wayland_client;
                 use wayland_client::protocol::*;
+                use wayland_protocols::xdg::shell::client::*;
 
                 pub mod __interfaces {
                     use wayland_client::protocol::__interfaces::*;
+                    use wayland_protocols::xdg::shell::client::__interfaces::*;
                     wayland_scanner::generate_interfaces!($path);
                 }
                 use self::__interfaces::*;
@@ -59,10 +62,12 @@ macro_rules! limen_protocol {
             #[cfg(feature = "server")]
             pub mod server {
                 //! Server-side API of this protocol.
+                use wayland_protocols::xdg::shell::server::*;
                 use wayland_server;
                 use wayland_server::protocol::*;
 
                 pub mod __interfaces {
+                    use wayland_protocols::xdg::shell::server::__interfaces::*;
                     use wayland_server::protocol::__interfaces::*;
                     wayland_scanner::generate_interfaces!($path);
                 }

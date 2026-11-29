@@ -35,7 +35,7 @@ limen-protocols/
 - `limen_protocols::materials::{client, server}`
 - `limen_protocols::xml::{WINDOW_MANAGEMENT_V1, MATERIALS_V1}`: the XML as strings.
 
-The `client` feature builds on `wayland-client`, `server` on `wayland-server`. The version floors are the ones smithay 0.7.0 (and wayland-protocols 0.32.8, which smithay requires) declare: `wayland-client` 0.31.10, `wayland-server` 0.31.9, `wayland-backend` 0.3.10, `wayland-scanner` 0.31.6. Cargo then resolves `limen` (with smithay) and `limen-protocols` to one copy of each. `Cargo.lock` is not committed; the applications pin the versions.
+The `client` feature builds on `wayland-client`, `server` on `wayland-server`; both take xdg-shell's `xdg_popup` from `wayland-protocols` (0.32.8 or later, the copy smithay uses). The version floors are the ones smithay 0.7.0 (and wayland-protocols 0.32.8, which smithay requires) declare: `wayland-client` 0.31.10, `wayland-server` 0.31.9, `wayland-backend` 0.3.10, `wayland-scanner` 0.31.6. Cargo then resolves `limen` (with smithay) and `limen-protocols` to one copy of each. `Cargo.lock` is not committed; the applications pin the versions.
 
 ## The protocols
 
@@ -105,6 +105,12 @@ From the first integration of limen, metator and scaena and the questions of lim
 - Key bindings: only the completing key is withheld, modifiers reach the client; which modifiers count (xkb effective without lock and mod2) and which are consumed (`XKB_CONSUMED_MODE_XKB`).
 - Timeouts: holds a few hundred milliseconds, unresponsive several seconds; what bounds a commit held by `sync_next_commit`.
 - The layer namespace is how a WM tells layer surfaces apart.
+- `limen_seat_v1.set_pointer_tracking` and `pointer_window`: the window under the pointer, a change of which starts an update (focus follows mouse).
+- `limen_pointer_binding_v1.pressed` carries the window under the pointer and the pointer's position.
+- `limen_window_v1.activation_requested(seat)` for an accepted xdg-activation request, and `urgent` for one that is not.
+- `start_pointer_op` with no button held sends `pointer_op_release` at once.
+- `limen_decoration_v1.get_popup` and `limen_shell_surface_v1.get_popup`: WM surfaces as parents of xdg_popups (with an `invalid_popup` error); the bindings now use xdg-shell from `wayland-protocols`.
+- `minimize_requested`: limen does nothing by itself.
 
 `limen_materials_v1`:
 

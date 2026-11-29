@@ -106,7 +106,8 @@ fn lint(file: &Path, problems: &mut Vec<String>) {
                     problem(format!("{label}: argument {arg_name} has no summary"));
                 }
                 if let Some(target) = arg.attribute("interface") {
-                    if !target.starts_with("wl_") && !interface_names.contains(target) {
+                    let core = target.starts_with("wl_") || target.starts_with("xdg_");
+                    if !core && !interface_names.contains(target) {
                         problem(format!("{label}: argument {arg_name} names unknown interface {target}"));
                     }
                 }

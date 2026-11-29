@@ -1039,6 +1039,8 @@
     <enum name="error">
       <entry name="no_commit" value="0"
         summary="no wl_surface.commit between sync_next_commit and update_finish"/>
+      <entry name="invalid_popup" value="1"
+        summary="the xdg_popup given to get_popup already has a parent"/>
     </enum>
 
     <enum name="placement">
@@ -1065,6 +1067,28 @@
       </description>
       <arg name="x" type="int" summary="x relative to the content's top-left corner"/>
       <arg name="y" type="int" summary="y relative to the content's top-left corner"/>
+    </request>
+
+    <request name="get_popup">
+      <description summary="make this surface the parent of an xdg_popup">
+        Make the decoration surface the parent of an xdg_popup (a menu, a
+        tooltip), as zwlr_layer_surface_v1.get_popup does for layer surfaces:
+        the window manager creates the xdg_popup with a null parent
+        (xdg_surface.get_popup), makes this request, and then commits the
+        popup's surface. The positioner's anchor rectangle is relative to the
+        decoration surface's origin. The compositor moves the popup inside the
+        output as the positioner's constraint adjustment allows.
+
+        The popup is drawn with the window's node: it moves, scales and fades
+        with it, above the window, its decorations and the window's own
+        popups, and the node's clip does not cut it. Input on it counts as
+        input on the window (window_interaction).
+
+        Giving an xdg_popup that already has a parent is an invalid_popup
+        protocol error. The request may be made at any time and takes effect
+        at once.
+      </description>
+      <arg name="popup" type="object" interface="xdg_popup" summary="the popup"/>
     </request>
 
     <request name="sync_next_commit">
@@ -1105,6 +1129,8 @@
         summary="the shell surface already has a node object"/>
       <entry name="no_commit" value="1"
         summary="no wl_surface.commit between sync_next_commit and update_finish"/>
+      <entry name="invalid_popup" value="2"
+        summary="the xdg_popup given to get_popup already has a parent"/>
     </enum>
 
     <request name="destroy" type="destructor">
@@ -1125,6 +1151,26 @@
         shown.
       </description>
       <arg name="id" type="new_id" interface="limen_node_v1" summary="the new node"/>
+    </request>
+
+    <request name="get_popup">
+      <description summary="make this surface the parent of an xdg_popup">
+        Make the shell surface surface the parent of an xdg_popup (a menu, a
+        tooltip), as zwlr_layer_surface_v1.get_popup does for layer surfaces:
+        the window manager creates the xdg_popup with a null parent
+        (xdg_surface.get_popup), makes this request, and then commits the
+        popup's surface. The positioner's anchor rectangle is relative to the
+        shell surface surface's origin. The compositor moves the popup inside the
+        output as the positioner's constraint adjustment allows.
+
+        The popup is drawn with the shell surface's node: it moves, scales and
+        fades with it, above it, and the node's clip does not cut it.
+
+        Giving an xdg_popup that already has a parent is an invalid_popup
+        protocol error. The request may be made at any time and takes effect
+        at once.
+      </description>
+      <arg name="popup" type="object" interface="xdg_popup" summary="the popup"/>
     </request>
 
     <request name="sync_next_commit">
