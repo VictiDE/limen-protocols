@@ -2182,8 +2182,12 @@
       behind by a backlog of deltas. Input is not held back after begin:
       the rest of the gesture belongs to the binding anyway.
 
-      Bindings do not trigger while the session is locked. If several
-      enabled bindings match one gesture, the one created last takes it.
+      Bindings do not trigger while the session is locked, and the window
+      manager hears nothing of the touchpad then: a gesture a binding held
+      when the lock began sends no update and no end while locked (and still
+      reaches no client); its end, with cancelled 1, is sent after the
+      unlock. If several enabled bindings match one gesture, the one created
+      last takes it.
     </description>
 
     <request name="destroy" type="destructor">
