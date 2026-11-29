@@ -664,15 +664,14 @@
       drawn below all nodes, top and overlay layers above them.
 
       A new node (the first node of a shell surface, or of a window that was
-      never placed)
-      starts shown, at the top of the stacking order, placed there in the
-      order of the get_node requests, before any stacking request made on it
-      later in the same update; with scale 1, opacity 1, no clip, a size that
-      follows its content and the compositor's default motion. Its position
-      is compositor policy until the window manager sets one. The first value
-      a property gets is applied without motion, since there is nothing to
-      move from. A node of a window that was placed before keeps what
-      limen_window_v1.get_node says.
+      never placed) starts shown, at the top of the stacking order, placed
+      there in the order of the get_node requests, before any stacking
+      request made on it later in the same update; with scale 1, opacity 1,
+      no clip, a size that follows its content and the compositor's default
+      motion. Its position is compositor policy until the window manager sets
+      one. The first value a property gets is applied without motion, since
+      there is nothing to move from. A node of a window that was placed
+      before keeps what limen_window_v1.get_node says.
 
       Every request on this interface except destroy is update state; the
       changes of one update apply together, regardless of the order of the
