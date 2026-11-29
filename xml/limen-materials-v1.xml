@@ -58,7 +58,7 @@
       <entry name="normal" value="0"
         summary="materials are drawn as their parameters say"/>
       <entry name="high" value="1"
-        summary="high-contrast mode: materials are drawn as opaque fills"/>
+        summary="high-contrast mode: regions are drawn as opaque fills"/>
     </enum>
 
     <request name="destroy" type="destructor">
@@ -81,17 +81,25 @@
     </request>
 
     <event name="contrast">
-      <description summary="the compositor's contrast mode">
-        Whether the compositor is in high-contrast mode. In that mode every
-        region is drawn as an opaque fill instead of glass, in a colour the
-        compositor chooses (it may use the region's tint colour at full
-        opacity), so text drawn by the client stays readable. Clients may
-        adapt their own colours to it.
+      <description summary="the compositor's contrast mode and fill colour">
+        Whether the compositor is in high-contrast mode, and the colour it
+        fills regions with in that mode. In high contrast every region is
+        drawn as an opaque fill of this colour instead of its material,
+        whatever its parameters (its shape, its opacity and the opacity of
+        the node it belongs to still apply), so that clients can choose
+        foreground colours that are readable on it. In normal mode the
+        colour is the one high contrast would use.
 
-        Sent once after the global is bound, and again whenever the mode
-        changes.
+        The colour is sRGB-encoded and opaque, each channel a 32-bit value
+        as in limen_material_region_v1.set_tint.
+
+        Sent once after the global is bound, and again whenever the mode or
+        the colour changes.
       </description>
       <arg name="contrast" type="uint" enum="contrast" summary="the contrast mode"/>
+      <arg name="fill_red" type="uint" summary="red of the high-contrast fill, 32-bit, sRGB-encoded"/>
+      <arg name="fill_green" type="uint" summary="green of the high-contrast fill, 32-bit, sRGB-encoded"/>
+      <arg name="fill_blue" type="uint" summary="blue of the high-contrast fill, 32-bit, sRGB-encoded"/>
     </event>
   </interface>
 
@@ -104,10 +112,16 @@
       its parent and the subsurfaces below it); overlapping regions do not see
       each other.
 
-      Regions are given in surface-local logical coordinates and are clipped
-      to the surface's size. They move, scale and fade with the surface, for
-      example when the window manager animates the node the surface belongs
-      to.
+      Regions are given in surface-local logical coordinates. They move,
+      scale and fade with the surface, for example when the window manager
+      animates the node the surface belongs to.
+
+      A region is drawn only within the surface: the part of it that lies
+      outside the surface's area (0, 0 to the surface's size in
+      surface-local coordinates) is not drawn. The shape itself is not
+      changed to fit: corners that lie outside are cut off, not rounded
+      again, and refraction and rim light follow the region's own edge,
+      also where that edge is outside the surface.
 
       If the wl_surface is destroyed, this object and its regions become inert.
     </description>
@@ -125,8 +139,9 @@
       <description summary="add a region">
         Add a new region to the surface, above the existing ones. It takes
         effect with the next wl_surface.commit. A new region has an empty shape
-        and draws nothing until set_rounded_rect is made. Its parameters start
-        at zero: no blur, no refraction, no frost, no tint and no rim light.
+        and draws nothing until set_rounded_rect is made. Its material starts
+        at zero (no blur, no refraction, no frost, no tint and no rim light)
+        and its opacity at 1.
       </description>
       <arg name="id" type="new_id" interface="limen_material_region_v1"
         summary="the new region"/>
@@ -140,10 +155,18 @@
       next wl_surface.commit of the surface (for a synchronized subsurface,
       when its cached state is applied).
 
-      Lengths are in surface-local logical pixels. Amounts are fractions from
-      0 to 1. Colours are sRGB-encoded with straight (not premultiplied)
-      alpha; each channel is a 32-bit value where 0 means 0% and 0xffffffff
-      means 100%. The compositor converts them to its linear working space.
+      Units. Lengths are in surface-local logical pixels, as wl_fixed, so
+      they may be fractional; on screen they are scaled with the surface.
+      Amounts are fractions from 0 to 1. Colours are sRGB-encoded (the sRGB
+      transfer function) with straight, not premultiplied, alpha; each
+      channel is a 32-bit value where 0 means 0% and 0xffffffff means 100%.
+
+      Colour space. The compositor decodes colours to linear light and does
+      all mixing in linear light: blur, the tint mix and the rim light are
+      computed on linear values, then the result is encoded for the output.
+
+      Values outside the stated limits of a parameter are clamped to them;
+      only values outside the valid range of a request are protocol errors.
     </description>
 
     <enum name="error">
@@ -162,60 +185,91 @@
     <request name="set_rounded_rect">
       <description summary="set the shape of the region">
         Set the region's shape: a rectangle with rounded corners, in
-        surface-local logical coordinates. The radii are clamped so that
-        adjacent radii fit the side between them. A width or height of 0 makes
-        the region draw nothing. A negative width, height or radius is an
-        invalid_shape protocol error.
+        surface-local logical coordinates, which may be fractional (for a
+        surface on an output with a fractional scale, or for sub-pixel
+        motion). The radii are clamped so that adjacent radii fit the side
+        between them, by scaling all four by the same factor. A width or
+        height of 0 makes the region draw nothing. A negative width, height
+        or radius is an invalid_shape protocol error.
       </description>
-      <arg name="x" type="int" summary="x in surface-local coordinates"/>
-      <arg name="y" type="int" summary="y in surface-local coordinates"/>
-      <arg name="width" type="int" summary="width in logical pixels"/>
-      <arg name="height" type="int" summary="height in logical pixels"/>
+      <arg name="x" type="fixed" summary="x in surface-local coordinates"/>
+      <arg name="y" type="fixed" summary="y in surface-local coordinates"/>
+      <arg name="width" type="fixed" summary="width in logical pixels"/>
+      <arg name="height" type="fixed" summary="height in logical pixels"/>
       <arg name="radius_top_left" type="fixed" summary="radius of the top-left corner"/>
       <arg name="radius_top_right" type="fixed" summary="radius of the top-right corner"/>
       <arg name="radius_bottom_right" type="fixed" summary="radius of the bottom-right corner"/>
       <arg name="radius_bottom_left" type="fixed" summary="radius of the bottom-left corner"/>
     </request>
 
+    <request name="set_opacity">
+      <description summary="set the region's opacity">
+        Fade the whole region, material and edge, from 0 (not drawn) to 1
+        (drawn as its parameters say, the default). The region's coverage is
+        multiplied by this opacity and by the opacity of the node the surface
+        belongs to, if any, so a fading glass goes from the backdrop as it is
+        to the whole material without a jump. A value outside 0 to 1 is an
+        invalid_value protocol error.
+      </description>
+      <arg name="opacity" type="fixed" summary="opacity from 0 to 1"/>
+    </request>
+
     <request name="set_blur">
       <description summary="set the blur strength">
-        Blur the backdrop with a Gaussian of the given standard deviation in
-        logical pixels, as CSS backdrop-filter: blur() does. 0 means no blur. A
-        negative value is an invalid_value protocol error. The compositor may
-        limit very large values.
+        Blur the backdrop with a Gaussian whose standard deviation (σ) is the
+        given value in surface-local logical pixels, as CSS
+        backdrop-filter: blur() does. 0 means no blur. A negative value is an
+        invalid_value protocol error.
+
+        σ is limited to 64: a larger value is drawn as 64. Where the surface
+        is drawn magnified to more than 2 output pixels per logical pixel,
+        the compositor may draw the largest blurs with a smaller σ than they
+        scale to.
       </description>
-      <arg name="radius" type="fixed" summary="standard deviation in logical pixels"/>
+      <arg name="radius" type="fixed" summary="standard deviation in logical pixels, 0 to 64"/>
     </request>
 
     <request name="set_refraction">
       <description summary="set the refraction at the edge">
         Bend the backdrop near the region's edge, as a glass slab with a
-        rounded rim does. Within a band of the given width along the edge, the
-        backdrop is displaced towards the inside of the region, by up to depth
-        logical pixels at the very edge and by nothing at the inner side of
-        the band. A depth or width of 0 means no refraction. Negative values
-        are an invalid_value protocol error.
+        rounded rim does. Within a band of the given width along the edge,
+        the backdrop seen through the glass comes from further inside the
+        region: depth is how far, in logical pixels, at the very edge, and
+        the displacement falls to nothing at the inner side of the band. So
+        what is behind the edge is magnified outwards. A depth or width of 0
+        means no refraction. Negative values are an invalid_value protocol
+        error.
+
+        Width and depth are each limited to half the region's smaller side:
+        a larger value is drawn as that. A depth close to the width bends the
+        backdrop strongly; the compositor keeps the bent backdrop from
+        folding over itself and may soften it where it is squeezed.
       </description>
-      <arg name="depth" type="fixed" summary="largest displacement in logical pixels"/>
+      <arg name="depth" type="fixed" summary="displacement at the edge in logical pixels"/>
       <arg name="width" type="fixed" summary="width of the refracting band in logical pixels"/>
     </request>
 
     <request name="set_frost">
       <description summary="set the frost amount">
-        Mix a fine, static grain and light diffusion into the material, as
-        frosted glass has, from 0 (clear glass) to 1 (fully frosted). A value
-        outside that range is an invalid_value protocol error.
+        Make the glass rough, as frosted (ground or etched) glass is, from 0
+        (polished, clear glass) to 1 (the roughest the compositor draws). A
+        rough surface scatters the light that passes through it: the backdrop
+        is softened beyond the blur of set_blur, and a share of its light,
+        growing with the amount, is spread wide, so that bright areas behind
+        glow into their surroundings. Frost adds no grain or noise. A value
+        outside 0 to 1 is an invalid_value protocol error.
       </description>
       <arg name="amount" type="fixed" summary="frost amount from 0 to 1"/>
     </request>
 
     <request name="set_tint">
       <description summary="set the tint colour and amount">
-        Tint the material with a colour. The tint is mixed over the blurred
-        backdrop with the factor alpha * amount, so 0 leaves the backdrop
-        untouched and 1 replaces it with the colour. The colour also guides the
-        opaque fill in high-contrast mode. An amount outside 0 to 1 is an
-        invalid_value protocol error.
+        Tint the material with a colour. The colour is sRGB-encoded with
+        straight alpha. It is mixed over the blurred, bent and frosted
+        backdrop in linear light, with the factor alpha × amount:
+        result = backdrop + (colour − backdrop) × alpha × amount, so 0 leaves
+        the backdrop untouched and 1 replaces it with the colour. An amount
+        outside 0 to 1 is an invalid_value protocol error.
       </description>
       <arg name="red" type="uint" summary="red, 32-bit, sRGB-encoded"/>
       <arg name="green" type="uint" summary="green, 32-bit, sRGB-encoded"/>
@@ -227,9 +281,16 @@
     <request name="set_rim_light">
       <description summary="set the rim light">
         Draw a thin highlight along the inside of the region's edge, as light
-        catching the rim of glass. Intensity goes from 0 (none) to 1 (full);
-        width is in logical pixels. An intensity outside 0 to 1 or a negative
-        width is an invalid_value protocol error.
+        catching the rim of glass. It is white light added to the material in
+        linear light, in proportion to the intensity: strongest at the very
+        edge, falling to nothing at the given width inside it, and less on
+        edges that face away from the compositor's light, which comes from a
+        direction of the compositor's choosing. At intensity 1 the most it
+        adds is the compositor's full rim light, at most full white in
+        linear light (limen: 0.55 of full white); 0 adds nothing. Width is in
+        logical pixels; a width beyond half the region's smaller side lights
+        the whole region. An intensity outside 0 to 1 or a negative width is
+        an invalid_value protocol error.
       </description>
       <arg name="intensity" type="fixed" summary="rim light intensity from 0 to 1"/>
       <arg name="width" type="fixed" summary="rim width in logical pixels"/>

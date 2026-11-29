@@ -85,8 +85,9 @@ mod materials {
     /// One region as the test server sees it.
     #[derive(Clone, Debug, Default, PartialEq)]
     struct Region {
-        rect: (i32, i32, i32, i32),
+        rect: (f64, f64, f64, f64),
         radii: [f64; 4],
+        opacity: f64,
         blur: f64,
         refraction: (f64, f64),
         frost: f64,
@@ -161,7 +162,7 @@ mod materials {
             init: &mut wayland_server::DataInit<'_, Self>,
         ) {
             let manager = init.init(resource, ());
-            manager.contrast(s_manager::Contrast::Normal);
+            manager.contrast(s_manager::Contrast::Normal, 0x2020_2020, 0x2020_2020, 0x2020_2020);
         }
     }
 
@@ -197,7 +198,10 @@ mod materials {
         ) {
             if let s_materials::Request::GetRegion { id } = request {
                 init.init(id, ());
-                state.pending = Some(Region::default());
+                state.pending = Some(Region {
+                    opacity: 1.0,
+                    ..Region::default()
+                });
             }
         }
     }
@@ -232,6 +236,7 @@ mod materials {
                         radius_bottom_left,
                     ];
                 }
+                s_region::Request::SetOpacity { opacity } => region.opacity = opacity,
                 s_region::Request::SetBlur { radius } => region.blur = radius,
                 s_region::Request::SetRefraction { depth, width } => region.refraction = (depth, width),
                 s_region::Request::SetFrost { amount } => region.frost = amount,
@@ -253,7 +258,7 @@ mod materials {
 
     #[derive(Default)]
     struct Client {
-        contrast: Option<c_manager::Contrast>,
+        contrast: Option<(c_manager::Contrast, [u32; 3])>,
     }
 
     impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Client {
@@ -279,9 +284,12 @@ mod materials {
         ) {
             if let c_manager::Event::Contrast {
                 contrast: WEnum::Value(contrast),
+                fill_red,
+                fill_green,
+                fill_blue,
             } = event
             {
-                state.contrast = Some(contrast);
+                state.contrast = Some((contrast, [fill_red, fill_green, fill_blue]));
             }
         }
     }
@@ -313,7 +321,8 @@ mod materials {
         let surface = compositor.create_surface(&qh, ());
         let materials = manager.get_surface_materials(&surface, &qh, ());
         let region = materials.get_region(&qh, ());
-        region.set_rounded_rect(10, 20, 300, 40, 12.0, 12.0, 0.0, 6.5);
+        region.set_rounded_rect(10.5, 20.25, 300.0, 39.75, 12.0, 12.0, 0.0, 6.5);
+        region.set_opacity(0.5);
         region.set_blur(24.5);
         region.set_refraction(8.0, 16.25);
         region.set_frost(0.25);
@@ -322,7 +331,7 @@ mod materials {
         surface.commit();
         queue.roundtrip(&mut client).unwrap();
 
-        assert_eq!(client.contrast, Some(c_manager::Contrast::Normal));
+        assert_eq!(client.contrast, Some((c_manager::Contrast::Normal, [0x2020_2020; 3])));
 
         let server = server.finish();
         assert_eq!(server.commits, 1);
@@ -330,8 +339,9 @@ mod materials {
         assert_eq!(
             server.committed,
             vec![Region {
-                rect: (10, 20, 300, 40),
+                rect: (10.5, 20.25, 300.0, 39.75),
                 radii: [12.0, 12.0, 0.0, 6.5],
+                opacity: 0.5,
                 blur: 24.5,
                 refraction: (8.0, 16.25),
                 frost: 0.25,
