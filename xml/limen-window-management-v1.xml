@@ -82,11 +82,16 @@
       update_start event and the matching update_finish request; making one
       outside an update is a sequence_order protocol error, posted on this
       object. Object creation requests (get_*), destructors, stop,
-      update_dirty and exit_session may be made at any time.
+      update_dirty and exit_session may be made at any time. Each creation
+      request says when the new object takes effect: a node with the next
+      update_finish (the one of the current update, if one is in progress);
+      a decoration, a shell surface role and a binding at once, when the
+      request is processed.
 
       The compositor holds back the following client state until the window
       manager has finished the update that reported it, for at most a
-      compositor-defined time:
+      compositor-defined time (meant to be a few hundred milliseconds),
+      after which it releases the state as if the update had finished:
 
       - the first configure of a new window, so that the window opens with the
         size and states the window manager chose;
@@ -96,9 +101,24 @@
       - input events after a triggered binding, so that the window manager can
         change focus or bindings without racing against later input.
 
+      An update that is not finished within a much longer compositor-defined
+      time (meant to be several seconds) is the unresponsive protocol error;
+      everything held is then released.
+
       If the window manager disconnects or stops, windows keep their current
       positions, stacking and focus. A new window manager may then bind the
-      global and receives the full current state in its first update.
+      global and receives the full current state in its first update: every
+      window in stacking order (see the window event), with what the
+      previous window manager left of its node (limen_window_v1.current_node
+      and current_clip), every output, seat and layer surface, and the
+      window that has keyboard focus (limen_seat_v1.focused_window).
+
+      The window manager may destroy an object the compositor announced
+      (window, output, seat, layer surface) before the compositor has said it
+      is gone. The compositor then treats it as gone for this window manager:
+      it sends nothing more about it, ignores requests on objects created
+      from it, and does not announce it again to this window manager. A
+      window manager that binds later is told about it again.
     </description>
 
     <enum name="error">
@@ -183,6 +203,13 @@
         A new window was created, for example an xdg_toplevel made its initial
         commit. Its properties follow as events on the new object before the
         update_start event.
+
+        Within one update, window events are sent in stacking order, bottom
+        to top: first the windows that were placed (by an earlier window
+        manager or by the compositor's fallback policy), in the order they
+        are stacked, then the windows that were never placed, in the order
+        they appeared. In the first update after the global is bound, that is
+        the stacking order of every existing window.
       </description>
       <arg name="id" type="new_id" interface="limen_window_v1" summary="the new window"/>
     </event>
@@ -190,16 +217,17 @@
     <event name="output">
       <description summary="a new output">
         A new logical output appeared, for example because a monitor was
-        plugged in. Its geometry, scale and usable area follow as events on the
-        new object before the update_start event.
+        plugged in. Its name, identity, geometry, scale and usable area follow
+        as events on the new object before the update_start event.
       </description>
       <arg name="id" type="new_id" interface="limen_output_v1" summary="the new output"/>
     </event>
 
     <event name="seat">
       <description summary="a new seat">
-        A new seat appeared. Its wl_seat global name follows as an event on the
-        new object before the update_start event.
+        A new seat appeared. Its wl_seat global name (and, in the first
+        update, the focused window) follow as events on the new object before
+        the update_start event.
       </description>
       <arg name="id" type="new_id" interface="limen_seat_v1" summary="the new seat"/>
     </event>
@@ -283,7 +311,9 @@
       <description summary="destroy the window object">
         The window manager no longer uses this object. This should be done
         after the closed event. Destroying it earlier does not close the
-        window; its node and decorations become inert.
+        window: the window stays where it is, its node and decorations become
+        inert, and the window is not announced again to this window manager
+        (see limen_window_manager_v1).
       </description>
     </request>
 
@@ -457,15 +487,66 @@
     <request name="get_node">
       <description summary="get the window's node">
         Get the node through which the window is placed. Making this request
-        twice for one window is a node_exists protocol error.
+        while the window has a node object is a node_exists protocol error;
+        after the node object was destroyed, a new one may be made, in the
+        same update or later.
 
-        If the window was already shown before this window manager bound the
-        global (the window manager was restarted), the node keeps the window's
-        current position, size, scale, opacity, clip and stacking until they
-        are changed, and changes are animated from there.
+        The node takes effect with the next update_finish (the one of the
+        current update, if one is in progress): a window that was never placed
+        is then put at the top of the stacking order (see limen_node_v1).
+
+        If the window was already placed (by an earlier window manager, by the
+        compositor's fallback policy, or through an earlier node object of
+        this window manager), the node keeps the window's current position,
+        size, scale, opacity, clip and stacking until they are changed, and
+        changes are animated from there. The current_node and current_clip
+        events of the window say what these are. Motion parameters start at
+        the compositor's default, as for any new node. The node starts shown
+        even if the previous window manager hid it; the window manager hides
+        it in the same update if it should stay hidden.
       </description>
       <arg name="id" type="new_id" interface="limen_node_v1" summary="the new node"/>
     </request>
+
+    <event name="current_node">
+      <description summary="what is kept of the window's node">
+        Where the window's node is, as the previous window manager (or the
+        compositor's fallback policy) left it: the targets of its position,
+        box size, scale and opacity (where the node is, or is moving to if a
+        motion is under way), and whether it is shown. A box size of 0 in a
+        dimension means the box follows the content there; the content size
+        is the dimensions event. A node made for this window keeps these
+        values (see get_node), except that it starts shown.
+
+        Sent once, before the first update_start after the window event, and
+        only for a window that was placed before this window manager bound
+        the global. A window without this event was never placed: its node
+        starts as a new node does.
+      </description>
+      <arg name="x" type="int" summary="target x of the box in global coordinates"/>
+      <arg name="y" type="int" summary="target y of the box in global coordinates"/>
+      <arg name="width" type="int" summary="target box width, 0 if it follows the content"/>
+      <arg name="height" type="int" summary="target box height, 0 if it follows the content"/>
+      <arg name="scale" type="fixed" summary="target scale"/>
+      <arg name="opacity" type="fixed" summary="target opacity"/>
+      <arg name="shown" type="uint" summary="1 if the node is shown, 0 if it is hidden"/>
+    </event>
+
+    <event name="current_clip">
+      <description summary="the clip kept of the window's node">
+        The clip target of the window's node, as limen_node_v1.set_clip takes
+        it, as the previous window manager left it. Sent right after
+        current_node, and only if the node has a clip.
+      </description>
+      <arg name="x" type="int" summary="x relative to the box's top-left corner"/>
+      <arg name="y" type="int" summary="y relative to the box's top-left corner"/>
+      <arg name="width" type="int" summary="clip width"/>
+      <arg name="height" type="int" summary="clip height"/>
+      <arg name="radius_top_left" type="fixed" summary="radius of the top-left corner"/>
+      <arg name="radius_top_right" type="fixed" summary="radius of the top-right corner"/>
+      <arg name="radius_bottom_right" type="fixed" summary="radius of the bottom-right corner"/>
+      <arg name="radius_bottom_left" type="fixed" summary="radius of the bottom-left corner"/>
+    </event>
 
     <request name="get_decoration">
       <description summary="attach a decoration surface to the window">
@@ -476,6 +557,13 @@
         Giving a wl_surface that already has a role, or that already has a
         buffer attached or committed, is a role protocol error on
         limen_window_manager_v1.
+
+        The decoration is attached when the request is processed, not with
+        the update: from its surface's first commit with a buffer on, it is
+        drawn with the window, at offset 0, 0 until a set_offset is applied.
+        To make a new decoration appear together with the rest of an update,
+        the window manager commits its first buffer after sync_next_commit in
+        that update.
       </description>
       <arg name="id" type="new_id" interface="limen_decoration_v1"
         summary="the new decoration"/>
@@ -575,11 +663,16 @@
       order. Layer surfaces are outside it: background and bottom layers are
       drawn below all nodes, top and overlay layers above them.
 
-      A new node starts shown, at the top of the stacking order, with scale 1,
-      opacity 1, no clip, a size that follows its content and the
-      compositor's default motion. Its position is compositor policy until the
-      window manager sets one. The first value a property gets is applied
-      without motion, since there is nothing to move from.
+      A new node (the first node of a shell surface, or of a window that was
+      never placed)
+      starts shown, at the top of the stacking order, placed there in the
+      order of the get_node requests, before any stacking request made on it
+      later in the same update; with scale 1, opacity 1, no clip, a size that
+      follows its content and the compositor's default motion. Its position
+      is compositor policy until the window manager sets one. The first value
+      a property gets is applied without motion, since there is nothing to
+      move from. A node of a window that was placed before keeps what
+      limen_window_v1.get_node says.
 
       Every request on this interface except destroy is update state; the
       changes of one update apply together, regardless of the order of the
@@ -615,7 +708,15 @@
     <request name="destroy" type="destructor">
       <description summary="destroy the node object">
         The window manager no longer uses this object. The node stays where it
-        is, as if the window manager had disconnected.
+        is, as if the window manager had disconnected: requests made on it
+        earlier in the same update still take effect with update_finish, and
+        if it is in direct mode, direct mode ends then as with end_direct and
+        a velocity of 0.
+
+        From this request on the window or shell surface has no node object,
+        so get_node may be made for it again, also in the same update. The
+        new node object continues from the node's state (see
+        limen_window_v1.get_node).
       </description>
     </request>
 
@@ -716,6 +817,9 @@
         motion are kept; a property that is still moving jumps to its target.
         Hiding is immediate; to fade a node out, the window manager animates
         its opacity to 0 first.
+
+        Hiding a node does not change keyboard focus; the window manager
+        moves focus elsewhere if it wants to.
 
         Update state.
       </description>
@@ -946,6 +1050,14 @@
         The client must commit the surface after this request and before
         update_finish; not doing so is a no_commit protocol error.
 
+        The held commit has no timeout of its own: it is applied with
+        update_finish. The window's buffer it is meant to match is held only
+        for the compositor's hold time; if the window manager is slower, the
+        window's buffer is shown first and the decoration follows with
+        update_finish. If the window manager never finishes the update, the
+        compositor ends it with the unresponsive error after its unresponsive
+        time (see limen_window_manager_v1) and applies the held commit then.
+
         Update state.
       </description>
     </request>
@@ -975,8 +1087,12 @@
     <request name="get_node">
       <description summary="get the shell surface's node">
         Get the node through which the shell surface is placed. Making this
-        request twice is a node_exists protocol error. A shell surface without
-        a node is not shown.
+        request while the shell surface has a node object is a node_exists
+        protocol error; after the node object was destroyed, a new one may be
+        made, and it continues from the node's state. The node takes effect
+        with the next update_finish (the one of the current update, if one is
+        in progress); a shell surface whose node has not taken effect is not
+        shown.
       </description>
       <arg name="id" type="new_id" interface="limen_node_v1" summary="the new node"/>
     </request>
@@ -986,7 +1102,8 @@
         Hold the next wl_surface.commit of the shell surface and apply it
         together with the rest of the current update. The client must commit
         the surface after this request and before update_finish; not doing so
-        is a no_commit protocol error.
+        is a no_commit protocol error. The held commit is bounded as for
+        limen_decoration_v1.sync_next_commit.
 
         Update state.
       </description>
@@ -1025,6 +1142,32 @@
         event arrives.
       </description>
       <arg name="name" type="uint" summary="name of the wl_output global"/>
+    </event>
+
+    <event name="name">
+      <description summary="the output's connector name">
+        The name of the output, as wl_output.name gives it: the connector
+        (for example "DP-1" or "HDMI-A-2"), "HEADLESS-1" for limen's
+        headless backend. It stays the same while the output is connected to
+        the same connector, also across a removal and return, so the window
+        manager can recognise an output that comes back (together with the
+        identity event, a monitor that moved to another connector). Sent
+        exactly once, before the first update_start after the output event.
+      </description>
+      <arg name="name" type="string" summary="the connector name"/>
+    </event>
+
+    <event name="identity">
+      <description summary="what monitor the output is">
+        The monitor's make, model and serial number, as its EDID reports
+        them; null for what it does not say. A headless or virtual output
+        reports what the compositor calls it. Sent exactly once, before the
+        first update_start after the output event.
+      </description>
+      <arg name="make" type="string" allow-null="true" summary="the manufacturer, or null"/>
+      <arg name="model" type="string" allow-null="true" summary="the model name, or null"/>
+      <arg name="serial_number" type="string" allow-null="true"
+        summary="the serial number, or null"/>
     </event>
 
     <event name="geometry">
@@ -1107,6 +1250,11 @@
       <description summary="the layer surface's namespace">
         The namespace the client gave the layer surface, for example "bar".
         Sent once, before the first update_start after the layer event.
+
+        The namespace is how the window manager tells layer surfaces apart,
+        for example the bar from other panels of the same client (to hide the
+        bar for a fullscreen window); clients should give each kind of layer
+        surface its own namespace.
       </description>
       <arg name="namespace" type="string" summary="the namespace"/>
     </event>
@@ -1201,7 +1349,7 @@
     <enum name="modifiers" bitfield="true">
       <description summary="a set of keyboard modifiers">
         Modifiers that must be held for a binding. The values are the xkb
-        modifier masks of the usual keymaps. Locked modifiers (caps lock, num
+        modifier masks of the usual keymaps. Lock (caps lock) and mod2 (num
         lock) are not part of this set and are ignored when matching.
       </description>
       <entry name="none" value="0" summary="no modifier"/>
@@ -1238,12 +1386,32 @@
     <request name="focus_window">
       <description summary="give keyboard focus to a window">
         Send keyboard input to the given window. The compositor also marks the
-        window activated.
+        window activated. The activated state is sent with the window's next
+        configure, which for a new window is its first. Keyboard input
+        reaches the window once it has committed a buffer; until then no
+        surface has keyboard focus.
 
         Update state.
       </description>
       <arg name="window" type="object" interface="limen_window_v1" summary="the window to focus"/>
     </request>
+
+    <event name="focused_window">
+      <description summary="the window that has keyboard focus">
+        The window that keyboard focus is given to, as the previous window
+        manager left it: the window it focused last, which has the keyboard
+        (or gets it once it has committed a buffer, or once an exclusive
+        layer surface lets go of it). Null if focus is on no window: cleared,
+        on a layer or shell surface, or on a window that closed since.
+
+        Sent once, before the first update_start after the seat event, after
+        the window events of that update. Later changes are not reported:
+        keyboard focus moves only by this window manager's focus requests
+        (and is on no window once the focused window closes).
+      </description>
+      <arg name="window" type="object" interface="limen_window_v1" allow-null="true"
+        summary="the focused window, or null"/>
+    </event>
 
     <request name="focus_shell_surface">
       <description summary="give keyboard focus to a shell surface">
@@ -1316,6 +1484,15 @@
         current layout equals the given keysym and the active modifiers equal
         the given modifiers. This lets both "mod4 + exclam" and
         "mod4 + shift + 1" be bound on a US layout.
+
+        The active modifiers are xkb's effective modifiers (depressed,
+        latched and locked) without lock and mod2. The consumed modifiers are
+        those of xkb's default consumed mode (XKB_CONSUMED_MODE_XKB of
+        xkb_state_key_get_consumed_mods2): the modifiers that took part in
+        choosing the key's shift level, whether or not they changed the
+        keysym. Example on a US layout: Super+Shift+1 produces exclam with
+        shift consumed, so it matches "mod4 + exclam" (rule one) and
+        "mod4 + shift + 1" (rule two), but not "mod4 + shift + exclam".
       </description>
       <arg name="id" type="new_id" interface="limen_key_binding_v1" summary="the new key binding"/>
       <arg name="keysym" type="uint" summary="an xkb keysym"/>
@@ -1385,6 +1562,10 @@
       the pressed event is sent instead, followed by an update. The compositor
       processes no further input of the seat until that update is finished,
       for at most a compositor-defined time.
+
+      Only the key that completes the binding is withheld. Modifier keys
+      pressed before it are delivered as usual, and their release goes to
+      whichever surface has keyboard focus at that time.
 
       Bindings do not trigger while the session is locked. If several enabled
       bindings match one key press, the one created last triggers.

@@ -389,6 +389,8 @@ mod window_management {
             window.app_id(Some("foot".into()));
             window.title(None);
             window.dimensions(800, 600);
+            window.current_node(40, 30, 0, 0, 1.0, 0.75, 1);
+            window.current_clip(0, 0, 800, 600, 8.0, 8.0, 8.0, 8.0);
             state.in_update = true;
             manager.update_start();
         }
@@ -470,6 +472,8 @@ mod window_management {
         windows: Vec<LimenWindowV1>,
         app_ids: Vec<Option<String>>,
         dimensions: Option<(i32, i32)>,
+        current: Option<(i32, i32, i32, i32, f64, f64, u32)>,
+        current_clip: Option<(i32, i32, i32, i32)>,
         nodes: Vec<LimenNodeV1>,
         updates: u32,
     }
@@ -529,6 +533,18 @@ mod window_management {
             match event {
                 c_window::Event::AppId { app_id } => state.app_ids.push(app_id),
                 c_window::Event::Dimensions { width, height } => state.dimensions = Some((width, height)),
+                c_window::Event::CurrentNode {
+                    x,
+                    y,
+                    width,
+                    height,
+                    scale,
+                    opacity,
+                    shown,
+                } => state.current = Some((x, y, width, height, scale, opacity, shown)),
+                c_window::Event::CurrentClip {
+                    x, y, width, height, ..
+                } => state.current_clip = Some((x, y, width, height)),
                 _ => {}
             }
         }
@@ -562,6 +578,8 @@ mod window_management {
         assert_eq!(wm.windows.len(), 1);
         assert_eq!(wm.app_ids, vec![Some("foot".to_string())]);
         assert_eq!(wm.dimensions, Some((800, 600)));
+        assert_eq!(wm.current, Some((40, 30, 0, 0, 1.0, 0.75, 1)));
+        assert_eq!(wm.current_clip, Some((0, 0, 800, 600)));
 
         let server = server.finish();
         assert_eq!(
