@@ -288,6 +288,33 @@
         summary="the surface to give the role"/>
     </request>
 
+    <request name="get_group">
+      <description summary="make a group of nodes that move together">
+        Create a group: a node that has a position and nothing to draw. Nodes
+        put into the group with limen_node_v1.set_group are drawn at their
+        own position plus the group's, so the window manager moves many
+        nodes at once by moving the group: one set_position (with the
+        group's own motion) or, during a gesture, one set_direct_position
+        per update for all of them, and end_direct with the release velocity
+        hands the whole group to its spring (scrolling a strip of columns).
+
+        Of the limen_node_v1 requests, a group takes set_position, the motion
+        requests for the position, begin_direct, set_direct_position and
+        end_direct (and sends direct_started), all as for other nodes; its
+        position starts at 0, 0. The other requests (size, scale, opacity,
+        clip, show, hide, stacking) are accepted and change nothing; a group
+        is not in the stacking order and takes no input. set_group on a group
+        is an invalid_group protocol error: groups do not nest.
+
+        The group takes effect with the next update_finish, like any new
+        node. Destroying it takes its nodes out of the group, each keeping
+        where it is drawn: the group's position (its current value and its
+        target) is added to each member's own, so nothing jumps. The same
+        happens to every group when the window manager goes away.
+      </description>
+      <arg name="id" type="new_id" interface="limen_node_v1" summary="the new group"/>
+    </request>
+
     <request name="exit_session">
       <description summary="end the session">
         End the Wayland session: the compositor exits and every client,
@@ -350,6 +377,26 @@
         the window event.
       </description>
       <arg name="identifier" type="string" summary="the unique identifier"/>
+    </event>
+
+    <event name="pid">
+      <description summary="the process the window belongs to">
+        The process id, user id and group id of the client that made the
+        window, from the credentials of its connection (SO_PEERCRED), for
+        window swallowing and similar policy. Sent once, before the first
+        update_start after the window event (with app_id), and not at all
+        when the compositor does not know them or they would mislead: for a
+        client that connected through a sandbox's security context
+        (wp_security_context_v1, where the peer is the sandbox's proxy) the
+        event is not sent.
+
+        X11 windows reach the compositor through xwayland-satellite, one
+        client for all of them: their pid is the satellite's, not the X11
+        program's.
+      </description>
+      <arg name="pid" type="int" summary="the process id of the client"/>
+      <arg name="uid" type="uint" summary="the user id of the client"/>
+      <arg name="gid" type="uint" summary="the group id of the client"/>
     </event>
 
     <event name="app_id">
@@ -802,6 +849,12 @@
       Every request on this interface except destroy is update state; the
       changes of one update apply together, regardless of the order of the
       requests within the update.
+
+      A node may be in a group (limen_window_manager_v1.get_group, set_group):
+      it is then drawn at its own position plus the group's, and everything
+      that says where a node is drawn (hit testing, the window under the
+      pointer, captures, popup placement, the box reported to a later window
+      manager) counts the group's position too.
     </description>
 
     <enum name="error">
@@ -817,6 +870,8 @@
         summary="motion parameters outside their valid range"/>
       <entry name="direct_state" value="5"
         summary="a direct mode request does not match the node's direct state"/>
+      <entry name="invalid_group" value="6"
+        summary="set_group on a group, or with a node that is not a group"/>
     </enum>
 
     <enum name="property" bitfield="true">
@@ -992,6 +1047,27 @@
         Update state.
       </description>
       <arg name="other" type="object" interface="limen_node_v1" summary="the node to place below"/>
+    </request>
+
+    <request name="set_group">
+      <description summary="put the node into a group, or take it out">
+        Put the node into a group made with limen_window_manager_v1.get_group,
+        or, with null, take it out of the one it is in. From the frame the
+        update is applied in, the node is drawn at its own position plus the
+        group's position (each moving with its own motion, a direct position
+        included). Joining or leaving changes nothing else: the node's own
+        position (target and current value) stays as it is, so the window
+        manager gives it the position it should have relative to its new
+        frame of reference in the same update. A node is in at most one
+        group; joining another leaves the first.
+
+        Making this request on a group, or with a node that is not a group,
+        is an invalid_group protocol error.
+
+        Update state.
+      </description>
+      <arg name="group" type="object" interface="limen_node_v1" allow-null="true"
+        summary="the group, or null to leave the current one"/>
     </request>
 
     <request name="set_motion_spring">
@@ -1779,6 +1855,68 @@
       <arg name="modifiers" type="uint" enum="modifiers" summary="the modifiers that must be held"/>
     </request>
 
+    <enum name="gesture_kind">
+      <entry name="swipe" value="0" summary="a touchpad swipe: fingers moving together"/>
+      <entry name="pinch" value="1"
+        summary="a touchpad pinch: fingers moving apart or together, or turning"/>
+      <entry name="hold" value="2" summary="fingers resting on the touchpad"/>
+    </enum>
+
+    <request name="get_gesture_binding">
+      <description summary="define a touchpad gesture binding">
+        Define a binding for a touchpad gesture of the given kind with the
+        given number of fingers and an exact set of modifiers (matched like
+        key bindings: xkb's effective modifiers without lock and mod2). The
+        binding does nothing until it is enabled.
+      </description>
+      <arg name="id" type="new_id" interface="limen_gesture_binding_v1"
+        summary="the new gesture binding"/>
+      <arg name="kind" type="uint" enum="gesture_kind" summary="swipe, pinch or hold"/>
+      <arg name="fingers" type="uint" summary="the number of fingers, at least 1"/>
+      <arg name="modifiers" type="uint" enum="modifiers" summary="the modifiers that must be held"/>
+    </request>
+
+    <event name="keyboard_layouts">
+      <description summary="the layouts of the keymap">
+        The keyboard's keymap has count layouts (xkb groups, as limen.toml or
+        the system's keyboard settings list them, for example "us,de"). A
+        keyboard_layout_name event for each follows, then keyboard_layout
+        with the active one. Sent before the first update_start after the
+        seat event and again whenever the keymap changes.
+      </description>
+      <arg name="count" type="uint" summary="the number of layouts"/>
+    </event>
+
+    <event name="keyboard_layout_name">
+      <description summary="the name of one layout">
+        The human-readable name of layout index of the keymap, as xkb gives
+        it (for example "English (US)"). Sent after keyboard_layouts.
+      </description>
+      <arg name="index" type="uint" summary="the layout, from 0"/>
+      <arg name="name" type="string" summary="its name"/>
+    </event>
+
+    <event name="keyboard_layout">
+      <description summary="the active layout">
+        The layout keys are typed in now, by index. Sent after the names, and
+        whenever it changes: by set_keyboard_layout, or by the keymap's own
+        switching keys (an xkb option such as grp:alt_shift_toggle). A change
+        alone starts an update.
+      </description>
+      <arg name="index" type="uint" summary="the active layout, from 0"/>
+    </event>
+
+    <request name="set_keyboard_layout">
+      <description summary="switch the keyboard layout">
+        Make layout index the active one, for every client (the bar's layout
+        switcher). An index beyond the last layout is ignored. The change is
+        reported back with keyboard_layout.
+
+        Update state.
+      </description>
+      <arg name="index" type="uint" summary="the layout to switch to, from 0"/>
+    </request>
+
     <request name="start_pointer_op">
       <description summary="start an interactive pointer operation">
         Start a pointer operation, for an interactive move or resize. During
@@ -1964,6 +2102,100 @@
         modifiers changed since the pressed event. The release is not sent to
         any client.
       </description>
+    </event>
+  </interface>
+
+  <interface name="limen_gesture_binding_v1" version="1">
+    <description summary="a touchpad gesture binding">
+      A gesture binding defined with limen_seat_v1.get_gesture_binding.
+      While it is enabled, a touchpad gesture whose kind and number of
+      fingers match it, begun while exactly its modifiers are held, belongs
+      to the binding from its start to its end: no client gets any of it
+      (zwp_pointer_gestures_v1 clients get gestures no binding takes, as
+      before). The compositor sends begin, update and end instead.
+
+      These events are delivered with updates, as pointer operations are:
+      each is sent before an update_start, begin and end are each enough to
+      start an update, and a gesture that moved since the last update starts
+      one too. Updates are totals since begin, merged between two updates,
+      so the window manager answers every update with the gesture's latest
+      state (for example one set_direct_position of a group) and is never
+      behind by a backlog of deltas. Input is not held back after begin:
+      the rest of the gesture belongs to the binding anyway.
+
+      Bindings do not trigger while the session is locked. If several
+      enabled bindings match one gesture, the one created last takes it.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the gesture binding">
+        Remove the binding. A gesture it holds stays withheld from clients
+        until it ends, without further events.
+      </description>
+    </request>
+
+    <request name="enable">
+      <description summary="enable the binding">
+        Let the binding take gestures, starting with the frame the update is
+        applied.
+
+        Update state.
+      </description>
+    </request>
+
+    <request name="disable">
+      <description summary="disable the binding">
+        Stop the binding from taking new gestures; it may be enabled again
+        later. A gesture it holds goes on to its end, with events.
+
+        Update state.
+      </description>
+    </request>
+
+    <event name="begin">
+      <description summary="a gesture began">
+        A gesture matching the binding began. Like a pointer binding's
+        pressed, it says what was under the pointer then, as drawn: the
+        window whose node is topmost at the pointer, or null, and the
+        pointer's position in global coordinates.
+      </description>
+      <arg name="window" type="object" interface="limen_window_v1" allow-null="true"
+        summary="the window under the pointer, or null"/>
+      <arg name="x" type="fixed" summary="pointer x in global coordinates"/>
+      <arg name="y" type="fixed" summary="pointer y in global coordinates"/>
+    </event>
+
+    <event name="update">
+      <description summary="the gesture moved">
+        The gesture's state since begin: the total motion of the fingers'
+        centre in logical pixels (accelerated as the touchpad's pointer is,
+        and without acceleration, as libinput reports both), the scale (the
+        distance between the fingers relative to begin: 1 at begin, below 1
+        when they come together) and the total rotation in degrees,
+        clockwise. A swipe has scale 1 and rotation 0; a hold has no
+        updates.
+      </description>
+      <arg name="dx" type="fixed" summary="total horizontal motion"/>
+      <arg name="dy" type="fixed" summary="total vertical motion"/>
+      <arg name="dx_unaccelerated" type="fixed" summary="total horizontal motion without acceleration"/>
+      <arg name="dy_unaccelerated" type="fixed" summary="total vertical motion without acceleration"/>
+      <arg name="scale" type="fixed" summary="the scale relative to begin"/>
+      <arg name="rotation" type="fixed" summary="the total rotation in degrees"/>
+    </event>
+
+    <event name="end">
+      <description summary="the gesture ended">
+        The fingers left the touchpad (cancelled 0), or the gesture was
+        cancelled (cancelled 1: a finger more or less, or the device went
+        away). The velocity is the compositor's estimate of the fingers'
+        motion at the end, in logical pixels per second (accelerated), which
+        the window manager can pass on with limen_node_v1.end_direct so that
+        a spring continues the motion. Sent once per gesture; the binding
+        is ready for the next gesture after it.
+      </description>
+      <arg name="cancelled" type="uint" summary="1 if the gesture was cancelled, else 0"/>
+      <arg name="velocity_x" type="fixed" summary="horizontal velocity in logical pixels per second"/>
+      <arg name="velocity_y" type="fixed" summary="vertical velocity in logical pixels per second"/>
     </event>
   </interface>
 </protocol>
