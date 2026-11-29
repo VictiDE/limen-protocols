@@ -51,7 +51,7 @@ Between `limen` and the one window manager. Started from `river-window-managemen
 | `limen_decoration_v1` | a WM surface attached to a window, moving with it and resized in sync with it |
 | `limen_shell_surface_v1` | a WM surface placed on its own through a node (overview backdrop, switcher) |
 | `limen_view_v1` | a window's content shown a second time through a node of its own (switcher thumbnails) |
-| `limen_output_v1` | an output: connector name and monitor identity, geometry, scale, usable area |
+| `limen_output_v1` | an output: connector name and monitor identity, geometry, scale, usable area, whether it is the primary one |
 | `limen_layer_v1` | a layer-shell surface: what it is, where limen put it; the WM can override its position and hide it |
 | `limen_seat_v1` | focus, key, pointer and gesture bindings, pointer operations for drags, keyboard layouts |
 | `limen_key_binding_v1`, `limen_pointer_binding_v1` | one binding each: enable, disable, pressed, released |
@@ -98,6 +98,7 @@ From metator's needs (its `docs/architecture.md`: touchpad scrolling of the stri
 - `limen_window_manager_v1.get_group` and `limen_node_v1.set_group` (with the `invalid_group` error): a node with only a position, added to its members' positions, so one direct position per update scrolls a strip and one `end_direct` hands it to a spring; destroying it folds its offset into its members.
 - `limen_window_v1.pid(pid, uid, gid)`: the client's credentials, before the first update, not for sandboxed clients; X11 windows carry xwayland-satellite's.
 - `limen_seat_v1.keyboard_layouts`, `keyboard_layout_name`, `keyboard_layout` and `set_keyboard_layout`: the keymap's layouts, the active one, switching.
+- `limen_output_v1.primary`: whether the output is the primary one (the user's choice, else the one at the layout's origin), where the WM's first workspace and unplaced new windows go; sent first and on change.
 
 ### Third revision (2026-11-30)
 

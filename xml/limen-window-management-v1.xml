@@ -1500,6 +1500,24 @@
       <arg name="scale" type="fixed" summary="physical pixels per logical pixel"/>
     </event>
 
+    <event name="primary">
+      <description summary="whether this is the primary output">
+        Whether this output is the primary one: where the compositor puts
+        what belongs to no output yet (a layer surface that names none, a
+        window before it is placed), and where a window manager is meant to
+        put its first workspace and new windows that no rule places. The
+        user chooses it in the compositor's settings (limen:
+        [[output]] primary = true); without a choice it is the output at the
+        layout's origin, else the compositor's first. Exactly one output is
+        primary while there are outputs.
+
+        Sent before the first update_start after the output event, and
+        again before an update_start when it changes (the settings changed,
+        outputs came or went or moved). A change moves nothing by itself.
+      </description>
+      <arg name="primary" type="uint" summary="1 if this output is the primary one, else 0"/>
+    </event>
+
     <event name="usable_area">
       <description summary="the area left for windows">
         The part of the output that layer surfaces do not reserve with their
