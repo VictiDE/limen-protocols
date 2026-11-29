@@ -260,6 +260,18 @@
       </description>
     </event>
 
+    <event name="bell">
+      <description summary="a client rang the bell">
+        A client rang the system bell (xdg_system_bell_v1), for the given
+        window, or for none (null: a surface that is not a window, or no
+        surface). The compositor plays nothing by itself; the window manager
+        may make a sound, flash the window or mark it urgent. Sent before the
+        next update_start, once per ring; a ring alone starts an update.
+      </description>
+      <arg name="window" type="object" interface="limen_window_v1" allow-null="true"
+        summary="the window the bell rang for, or null"/>
+    </event>
+
     <request name="get_shell_surface">
       <description summary="give a surface the window manager shell role">
         Create a shell surface for the window manager's own interface (an
@@ -305,6 +317,8 @@
         summary="the window already has a node object"/>
       <entry name="invalid_size" value="1"
         summary="a proposed size is negative"/>
+      <entry name="invalid_tag" value="2"
+        summary="a tag is longer than 1024 bytes"/>
     </enum>
 
     <request name="destroy" type="destructor">
@@ -587,8 +601,16 @@
         user dragged its client-side title bar. The window manager may start a
         pointer operation on the seat (limen_seat_v1.start_pointer_op) and move
         the node in direct mode, or ignore this.
+
+        x and y are where the drag starts, in global logical coordinates, as
+        drawn: where the pointer was when the button still held was pressed,
+        or where it is now if no button is held. A pointer operation started
+        for this request measures its motion from the same point (see
+        limen_seat_v1.pointer_op_started).
       </description>
       <arg name="seat" type="object" interface="limen_seat_v1" summary="the seat of the drag"/>
+      <arg name="x" type="fixed" summary="x where the drag starts, global coordinates"/>
+      <arg name="y" type="fixed" summary="y where the drag starts, global coordinates"/>
     </event>
 
     <event name="resize_requested">
@@ -596,10 +618,13 @@
         The window asked to be resized interactively from the given edges. The
         edges are never none and never contain both top and bottom or both
         left and right. The window manager may start a pointer operation and
-        propose sizes, or ignore this.
+        propose sizes, or ignore this. x and y are where the drag starts, as
+        for move_requested.
       </description>
       <arg name="seat" type="object" interface="limen_seat_v1" summary="the seat of the drag"/>
       <arg name="edges" type="uint" enum="edges" summary="the edges being dragged"/>
+      <arg name="x" type="fixed" summary="x where the drag starts, global coordinates"/>
+      <arg name="y" type="fixed" summary="y where the drag starts, global coordinates"/>
     </event>
 
     <event name="maximize_requested">
@@ -670,12 +695,83 @@
       </description>
       <arg name="urgent" type="uint" summary="1 if the window asks for attention, 0 if not"/>
     </event>
+
+    <event name="modal">
+      <description summary="whether the window is a modal dialog">
+        The window is a modal dialog for its parent (1) or not (0), for
+        example from xdg_wm_dialog_v1.set_modal. The compositor changes
+        nothing by itself; the window manager may keep the parent from
+        taking focus, dim it or place the dialog over it. Sent when the
+        window appears only if it is modal then, and whenever it changes.
+      </description>
+      <arg name="modal" type="uint" summary="1 if the window is modal, 0 if not"/>
+    </event>
+
+    <event name="icon">
+      <description summary="the window's icon">
+        The window set or changed its own icon, for example with
+        xdg_toplevel_icon_v1: the icon's name in the icon theme (null if it
+        named none), followed by an icon_image event for each image it gave,
+        all before the same update_start. Together they replace the previous
+        icon. A window that never set an icon gets no icon event; its icon is
+        the one its app id names (its desktop entry). An icon event with a
+        null name and no images means the window removed its icon.
+      </description>
+      <arg name="name" type="string" allow-null="true" summary="the icon's name in the icon theme, or null"/>
+    </event>
+
+    <event name="icon_image">
+      <description summary="one image of the window's icon">
+        One image of the icon announced by the icon event before it: a square
+        of size × size buffer pixels meant for the given buffer scale, as
+        premultiplied 8-bit B, G, R, A bytes (wl_shm argb8888), rows from top
+        to bottom without padding, size × size × 4 bytes from offset 0 of the
+        file descriptor, which the window manager may map read-only. The
+        compositor copied the pixels; the window's own buffers are not shared.
+      </description>
+      <arg name="fd" type="fd" summary="a file with the pixels"/>
+      <arg name="size" type="uint" summary="width and height in buffer pixels"/>
+      <arg name="scale" type="int" summary="the buffer scale the image is meant for"/>
+    </event>
+
+    <request name="set_tag">
+      <description summary="keep a string with the window">
+        Keep a string of the window manager's own with the window, for
+        example which workspace the window is on. The compositor does
+        nothing with it except tell it to a window manager that binds later
+        (the tag event), so a restarted window manager can put the window
+        back where it was. A tag of more than 1024 bytes is an invalid_tag
+        protocol error. An empty string removes the tag.
+
+        Not update state: it may be made at any time and is kept at once.
+      </description>
+      <arg name="tag" type="string" summary="the tag, at most 1024 bytes"/>
+    </request>
+
+    <event name="tag">
+      <description summary="the tag a previous window manager kept">
+        The tag a previous window manager gave the window with set_tag. Sent
+        once, before the first update_start after the window event, and only
+        if the window has a tag.
+      </description>
+      <arg name="tag" type="string" summary="the tag"/>
+    </event>
+
+    <request name="get_view">
+      <description summary="show the window's content a second time">
+        Make a view of the window: its content shown once more, live,
+        somewhere the window manager places through the view's node (a
+        thumbnail in a window switcher). See limen_view_v1.
+      </description>
+      <arg name="id" type="new_id" interface="limen_view_v1" summary="the new view"/>
+    </request>
   </interface>
 
   <interface name="limen_node_v1" version="1">
     <description summary="something placed on screen">
       A node is what the window manager places: a window (with its popups and
-      decorations) or a shell surface.
+      decorations), a shell surface, or a view of a window
+      (limen_view_v1).
 
       Each node has a box: its position and size in global logical
       coordinates. The window manager sets targets for the box and for the
@@ -689,12 +785,12 @@
       by the scale factor around the box's top-left corner and faded by the
       opacity together.
 
-      All nodes of all windows and shell surfaces are kept in one stacking
-      order. Layer surfaces are outside it: background and bottom layers are
-      drawn below all nodes, top and overlay layers above them.
+      All nodes of all windows, shell surfaces and views are kept in one
+      stacking order. Layer surfaces are outside it: background and bottom
+      layers are drawn below all nodes, top and overlay layers above them.
 
-      A new node (the first node of a shell surface, or of a window that was
-      never placed) starts shown, at the top of the stacking order, placed
+      A new node (the first node of a shell surface or a view, or of a
+      window that was never placed) starts shown, at the top of the stacking order, placed
       there in the order of the get_node requests, before any stacking
       request made on it later in the same update; with scale 1, opacity 1,
       no clip, a size that follows its content and the compositor's default
@@ -743,7 +839,8 @@
         velocity of 0: with update_finish if the node is destroyed during an
         update, at once otherwise.
 
-        From this request on the window or shell surface has no node object,
+        From this request on the window, shell surface or view has no node
+        object,
         so get_node may be made for it again, also in the same update. The
         new node object continues from the node's state (see
         limen_window_v1.get_node).
@@ -1105,8 +1202,12 @@
         update_finish; not doing so is a no_commit protocol error.
 
         The held commit has no timeout of its own: it is applied with
-        update_finish. The window's buffer it is meant to match is held only
-        for the compositor's hold time; if the window manager is slower, the
+        update_finish, or, if its buffer is not ready to be read then (an
+        explicit-sync acquire point not yet signalled, a dmabuf whose
+        implicit fences are pending), as soon as it is; the window's buffer
+        it is meant to match stays held until then, so both still appear in
+        the same frame. The window's buffer is held only for the
+        compositor's hold time; if the window manager is slower, the
         window's buffer is shown first and the decoration follows with
         update_finish. If the window manager never finishes the update, the
         compositor ends it with the unresponsive error after its unresponsive
@@ -1183,6 +1284,63 @@
 
         Update state.
       </description>
+    </request>
+  </interface>
+
+  <interface name="limen_view_v1" version="1">
+    <description summary="a window's content shown a second time">
+      A view shows a window's content once more, live, where the window
+      manager places it: a thumbnail in a window switcher, a preview on a
+      workspace strip. It is placed through a node of its own (get_node),
+      like a shell surface, in the one stacking order of all nodes: to show
+      it inside a shell surface, the window manager places the view's node
+      above the shell surface's node at the shell surface's position plus an
+      offset, in the same update and with the same motion, so both move as
+      one.
+
+      What is drawn is the window's content and its subsurfaces, from the
+      same buffers the window shows (no buffer of its own and no extra work
+      for the client): not its decorations and not its popups. The node's
+      box is where it is drawn: with a box size of 0 × 0 (the default) the
+      box follows the window's content size, as for a window; with an
+      explicit size (limen_node_v1.set_size) the content is scaled to fill
+      the box, in each dimension, so the window manager keeps the aspect
+      ratio by choosing the box. Scale, opacity and the clip apply as for any
+      node; the clip is relative to the box, in unscaled box coordinates.
+
+      A view never takes input: hit testing passes through it to what is
+      below. It is drawn whether or not the window's own node is shown (a
+      minimized window has a live thumbnail), but only while the window has
+      a buffer. While the session is locked it is not drawn, as no window is.
+      It is part of what output captures show, like any node; window
+      captures show the window, never its views.
+
+      A view of a window that closed draws nothing and its requests are
+      ignored; the window manager should destroy it and its node.
+    </description>
+
+    <enum name="error">
+      <entry name="node_exists" value="0"
+        summary="the view already has a node object"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the view">
+        The view disappears with the next frame and its node becomes inert.
+      </description>
+    </request>
+
+    <request name="get_node">
+      <description summary="get the view's node">
+        Get the node through which the view is placed. Making this request
+        while the view has a node object is a node_exists protocol error;
+        after the node object was destroyed, a new one may be made, and it
+        continues from the node's state. The node takes effect with the next
+        update_finish (the one of the current update, if one is in progress)
+        and is then put at the top of the stacking order; a view whose node
+        has not taken effect is not shown.
+      </description>
+      <arg name="id" type="new_id" interface="limen_node_v1" summary="the new node"/>
     </request>
   </interface>
 
@@ -1624,7 +1782,11 @@
     <request name="start_pointer_op">
       <description summary="start an interactive pointer operation">
         Start a pointer operation, for an interactive move or resize. During
-        it, no client has pointer focus on this seat, and the compositor sends
+        it, no client has pointer focus on this seat: when the update that
+        starts it is applied, the surface that had pointer focus gets
+        wl_pointer.leave, and the implicit grab of a press on it ends, so
+        neither motion nor the button release that ends the operation reach
+        any client. The compositor sends pointer_op_started, then
         pointer_op_motion events as the pointer moves and pointer_op_release
         when all buttons are released. If no button is held when the update
         that starts the operation is applied (for example a move_requested
@@ -1638,10 +1800,27 @@
       </description>
     </request>
 
+    <event name="pointer_op_started">
+      <description summary="the operation started">
+        The pointer operation started by the update just applied, and where
+        it starts: the point pointer_op_motion measures from, in global
+        logical coordinates, as drawn. If a button was held when the
+        operation started, it is where the pointer was when the latest of the
+        held buttons was pressed (the press that began the drag), so a node
+        moved by start + motion keeps the point that was grabbed under the
+        pointer; otherwise it is where the pointer was then. Sent once per
+        operation, before the update_start of the next update and before any
+        pointer_op_motion or pointer_op_release of the operation.
+      </description>
+      <arg name="x" type="fixed" summary="x where the operation starts"/>
+      <arg name="y" type="fixed" summary="y where the operation starts"/>
+    </event>
+
     <event name="pointer_op_motion">
       <description summary="pointer motion during the operation">
-        The pointer's total motion since the operation started, in logical
-        pixels. Several motions between two updates are merged into one event.
+        The pointer's total motion since the start of the operation (the
+        point of pointer_op_started), in logical pixels. Several motions
+        between two updates are merged into one event.
       </description>
       <arg name="dx" type="fixed" summary="total horizontal motion"/>
       <arg name="dy" type="fixed" summary="total vertical motion"/>

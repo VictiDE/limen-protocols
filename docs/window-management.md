@@ -8,9 +8,10 @@ The protocol between `limen` and the one window manager (`metator`). The XML in 
 |---|---|---|
 | `limen_window_manager_v1` | the global | the update sequence; announces windows, outputs, seats and layers |
 | `limen_window_v1` | `manager.window` event | a toplevel: what the client says about itself, and what the WM tells it |
-| `limen_node_v1` | `window.get_node`, `shell_surface.get_node` | what is placed: targets, motion, stacking, clip, direct mode |
+| `limen_node_v1` | `window.get_node`, `shell_surface.get_node`, `view.get_node` | what is placed: targets, motion, stacking, clip, direct mode |
 | `limen_decoration_v1` | `window.get_decoration` | a WM surface attached to a window (frame, title bar, shadow) |
 | `limen_shell_surface_v1` | `manager.get_shell_surface` | a WM surface placed on its own (overview backdrop, switcher) |
+| `limen_view_v1` | `window.get_view` | a window's content shown a second time (a switcher thumbnail) |
 | `limen_output_v1` | `manager.output` event | an output: connector name, monitor identity, geometry, scale, usable area |
 | `limen_layer_v1` | `manager.layer` event | a layer-shell surface of some client (the bar) |
 | `limen_seat_v1` | `manager.seat` event | keyboard focus, bindings, pointer operations |
@@ -19,14 +20,15 @@ The protocol between `limen` and the one window manager (`metator`). The XML in 
 
 ### Requests and events
 
-- **limen_window_manager_v1**: requests `stop`, `destroy`, `update_finish`, `update_dirty`, `get_shell_surface`, `exit_session`; events `finished`, `update_start`, `window`, `output`, `seat`, `layer`, `session_locked`, `session_unlocked`.
-- **limen_window_v1**: requests `destroy`, `set_decoration_mode`, `close`, `propose_size`, `set_states`, `get_node`, `get_decoration`; events `closed`, `identifier`, `app_id`, `title`, `parent`, `size_hints`, `dimensions`, `decoration_hint`, `current_node`, `current_clip`, `activation_requested`, `urgent`, `move_requested`, `resize_requested`, `maximize_requested`, `unmaximize_requested`, `fullscreen_requested`, `exit_fullscreen_requested`, `minimize_requested`.
+- **limen_window_manager_v1**: requests `stop`, `destroy`, `update_finish`, `update_dirty`, `get_shell_surface`, `exit_session`; events `finished`, `update_start`, `window`, `output`, `seat`, `layer`, `session_locked`, `session_unlocked`, `bell`.
+- **limen_window_v1**: requests `destroy`, `set_decoration_mode`, `close`, `propose_size`, `set_states`, `get_node`, `get_decoration`, `get_view`, `set_tag`; events `closed`, `identifier`, `app_id`, `title`, `parent`, `size_hints`, `dimensions`, `decoration_hint`, `current_node`, `current_clip`, `tag`, `activation_requested`, `urgent`, `modal`, `icon`, `icon_image`, `move_requested`, `resize_requested`, `maximize_requested`, `unmaximize_requested`, `fullscreen_requested`, `exit_fullscreen_requested`, `minimize_requested`.
 - **limen_node_v1**: requests `destroy`, `set_position`, `set_size`, `set_scale`, `set_opacity`, `set_clip`, `show`, `hide`, `place_top`, `place_bottom`, `place_above`, `place_below`, `set_motion_spring`, `set_motion_timed`, `set_motion_instant`, `begin_direct`, `set_direct_position`, `end_direct`; event `direct_started`.
 - **limen_decoration_v1**: requests `destroy`, `set_offset`, `get_popup`, `sync_next_commit`.
 - **limen_shell_surface_v1**: requests `destroy`, `get_node`, `get_popup`, `sync_next_commit`.
+- **limen_view_v1**: requests `destroy`, `get_node`.
 - **limen_output_v1**: request `destroy`; events `removed`, `wl_output`, `name`, `identity`, `geometry`, `scale`, `usable_area`.
 - **limen_layer_v1**: requests `destroy`, `set_position`, `clear_position`, `show`, `hide`; events `closed`, `namespace`, `output`, `layer`, `keyboard_interactivity`, `geometry`.
-- **limen_seat_v1**: requests `destroy`, `focus_window`, `focus_shell_surface`, `focus_layer`, `clear_focus`, `get_key_binding`, `get_pointer_binding`, `set_pointer_tracking`, `start_pointer_op`, `end_pointer_op`; events `removed`, `wl_seat`, `focused_window`, `pointer_position`, `pointer_window`, `window_interaction`, `shell_surface_interaction`, `pointer_op_motion`, `pointer_op_release`.
+- **limen_seat_v1**: requests `destroy`, `focus_window`, `focus_shell_surface`, `focus_layer`, `clear_focus`, `get_key_binding`, `get_pointer_binding`, `set_pointer_tracking`, `start_pointer_op`, `end_pointer_op`; events `removed`, `wl_seat`, `focused_window`, `pointer_position`, `pointer_window`, `window_interaction`, `shell_surface_interaction`, `pointer_op_started`, `pointer_op_motion`, `pointer_op_release`.
 - **limen_key_binding_v1**, **limen_pointer_binding_v1**: requests `destroy`, `enable`, `disable`; events `pressed`, `released`.
 
 ## The update sequence
@@ -46,7 +48,7 @@ When a created object takes effect:
 
 | Request | Takes effect |
 |---|---|
-| `window.get_node`, `shell_surface.get_node` | with the next `update_finish` (the current update's, if one is in progress); a never-placed window then goes on top of the stacking order, in the order of the `get_node` requests, before any stacking request made on it later in that update |
+| `window.get_node`, `shell_surface.get_node`, `view.get_node` | with the next `update_finish` (the current update's, if one is in progress); a never-placed window then goes on top of the stacking order, in the order of the `get_node` requests, before any stacking request made on it later in that update |
 | `window.get_decoration` | at once: the decoration is drawn with the window from its surface's first commit with a buffer, at offset 0, 0 until `set_offset` applies. To show a new decoration together with an update, commit its first buffer after `sync_next_commit` |
 | `manager.get_shell_surface` | the role at once; the surface is shown once its node has taken effect and it has a buffer |
 | `seat.get_key_binding`, `seat.get_pointer_binding` | at once, but disabled until an `enable` is applied |
@@ -111,8 +113,8 @@ All nodes are in one stacking order, changed with `place_top`, `place_bottom`, `
 For a drag or a gesture the WM takes a node's position out of the springs:
 
 1. A binding or `move_requested` arrives; the WM calls `seat.start_pointer_op` and `node.begin_direct` in one update.
-2. limen freezes the node where it is drawn in that frame and sends `direct_started(x, y)`.
-3. During the drag, limen sends `pointer_op_motion(dx, dy)` (total motion since the start, merged between updates) in each update; the WM answers with `set_direct_position(start + delta)`. Each position appears in the frame its update is applied in.
+2. limen freezes the node where it is drawn in that frame and sends `direct_started(x, y)`, and `pointer_op_started(x, y)`: where the drag starts, the point of the press that began it (the button still held). The surface that had the pointer gets `wl_pointer.leave` and its implicit grab ends, so neither the motion nor the release of the drag reach a client.
+3. During the drag, limen sends `pointer_op_motion(dx, dy)` (total motion from the start point, merged between updates) in each update; the WM answers with `set_direct_position(start + delta)`. Each position appears in the frame its update is applied in. Because the start is the press, not the pointer when the operation began, the grabbed point stays under the pointer even if the pointer moved while the WM was starting the operation.
 4. On release limen sends `pointer_op_release(velocity_x, velocity_y)` with its estimate of the pointer's velocity. The WM decides where the window lands, and in one update calls `set_position` (the landing target), `end_direct(velocity_x, velocity_y)` and `seat.end_pointer_op`. A spring starts from the last direct position with that velocity, so the window keeps its momentum.
 
 Only the position is in direct mode; other properties keep following their targets. `direct_state` is the error for direct requests in the wrong state.
@@ -132,9 +134,23 @@ They are surfaces of two processes. The sequence:
 
 If the WM takes too long, limen shows the window's buffer anyway after its timeout and the decoration catches up.
 
+A synced decoration commit may wait for its buffer to be ready (an explicit-sync acquire point, `wp_linux_drm_syncobj_surface_v1`, or a dmabuf's implicit fence): then limen keeps holding the window's new buffer after `update_finish` until that commit is ready, so the two still appear in the same frame. The window's buffer hold time bounds this as well.
+
 ### Popups of WM surfaces
 
 A decoration or a shell surface can be the parent of an `xdg_popup` (a window menu, a tooltip on a title bar, a switcher's context menu), as with layer-shell: the WM makes the popup with a null parent, calls `decoration.get_popup(popup)` or `shell_surface.get_popup(popup)`, and then commits the popup. The anchor rectangle is relative to that surface; limen keeps the popup inside the output as the positioner allows. The popup is drawn with the node (moving, scaling and fading with it, above all of the node, not clipped); input on a decoration's popup counts as input on the window. A popup that already has a parent is `invalid_popup`. Committing the decoration is required after `sync_next_commit` and before `update_finish` (`no_commit` error). The same sync is available to shell surfaces.
+
+### Views
+
+`window.get_view` makes a `limen_view_v1`: the window's content (and subsurfaces, not decorations or popups) drawn once more, live, from the same buffers, placed through a node of its own in the one stacking order. With an explicit box size (`set_size`) the content is scaled to fill the box, so the WM keeps the aspect by choosing the box. To show a view inside a shell surface (a thumbnail in the switcher's card), the WM stacks the view's node above the shell surface's node at the shell surface's position plus an offset, in the same update and with the same motion. A view never takes input, is drawn whether or not the window's own node is shown (a minimized window keeps a live thumbnail) but only while the window has a buffer, is not drawn while the session is locked, and appears in output captures like any node; window captures show the window only.
+
+This is the smallest thing that fits the node model: no new geometry, a view node has every property and motion of a node, and the WM composes it with its own surfaces through stacking.
+
+## What a window says about itself
+
+Besides app id, title, parent, size hints and the decoration hint: `modal` (a modal dialog, `xdg_wm_dialog_v1`), `icon` and `icon_image` (the window's own icon, `xdg_toplevel_icon_v1`: a name in the icon theme and copies of its images as premultiplied ARGB in a file descriptor; a scene can show the name directly, the pixels once written to a file), and `limen_window_manager_v1.bell` (the system bell, for a window or none). limen does nothing with any of them by itself.
+
+`set_tag` keeps a string of the WM's own with the window, told to a WM that binds later with `tag` (before the first `update_start`, with `current_node`), so a restarted WM can put windows back on the workspaces they were on.
 
 ## Outputs and layers
 
@@ -152,7 +168,7 @@ This answers the open question in the architecture: layers are part of this prot
 - Activation: a window that asks to be activated (xdg-activation) with a token limen accepts (made with the serial of a recent input event while the requesting client had the keyboard, used within 10 s) is reported with `activation_requested(seat)`; the WM decides. A request limen does not accept makes the window `urgent(1)` until it gets keyboard focus (`urgent(0)`).
 - Key bindings: `get_key_binding(keysym, modifiers)`, then `enable` in an update. A matching press goes to the binding instead of the focused client and produces `pressed`, then an update; the release produces `released`. Only the key that completes the binding is withheld: the modifier keys before it reach the focused client, and their release goes to whatever has focus then. Matching is described in the XML: the produced keysym with consumed modifiers removed, or the level-1 keysym with exact modifiers, so both `mod4+exclam` and `mod4+shift+1` work. Active modifiers are xkb's effective ones without lock and mod2; consumed ones are xkb's default (`XKB_CONSUMED_MODE_XKB`) mode. Modifier values are the usual xkb masks (`shift` 1, `ctrl` 4, `mod1` 8, `mod4` 64, ...).
 - Pointer bindings: the same with a Linux button code (`BTN_LEFT` = 0x110). `pressed` carries the window under the pointer at the press (as drawn, null if none) and the pointer's position, so the WM needs no hit test of its own against targets that are still moving.
-- Pointer operations: if no button is held when `start_pointer_op` is applied (a `move_requested` whose button is already up), `pointer_op_release` with velocity 0 comes at once, so the operation can end.
+- Pointer operations: if no button is held when `start_pointer_op` is applied (a `move_requested` whose button is already up), `pointer_op_release` with velocity 0 comes at once, so the operation can end. `move_requested` and `resize_requested` carry where the drag starts, and `pointer_op_started` says where the operation's motion is measured from (the press of the held button).
 - No binding triggers while the session is locked; focus requests are ignored while locked, and focus returns to what the WM last asked for on unlock.
 
 ## Ownership and lifetime
@@ -178,6 +194,8 @@ This answers the open question in the architecture: layers are part of this prot
 | manager | `unresponsive` | an update was not finished within limen's long timeout |
 | window | `node_exists` | `get_node` twice |
 | window | `invalid_size` | negative proposed size |
+| window | `invalid_tag` | a tag longer than 1024 bytes |
+| view | `node_exists` | `get_node` twice |
 | node | `invalid_size`, `invalid_scale`, `invalid_opacity`, `invalid_clip`, `invalid_motion` | values outside their ranges |
 | node | `direct_state` | `begin_direct` twice, or `set_direct_position` / `end_direct` outside direct mode |
 | decoration, shell surface | `no_commit` | no commit between `sync_next_commit` and `update_finish` |
@@ -207,7 +225,7 @@ Left out because the right shape is not known yet. Until the first VictiDE relea
 - The WM overriding an output's usable area, and layer surfaces as nodes (animating the bar).
 - A way to put a material on an application window by rule. Until then the WM can attach a decoration below the window and give that decoration a material region (`limen_materials_v1`), which puts glass behind a translucent window.
 - Cursor control during pointer operations, pointer warping, cursor theme.
-- Window menu requests, window capabilities, configure bounds, the client's PID, tearing hints, capture session counts.
+- Window menu requests (`xdg_toplevel.show_window_menu`), window capabilities, configure bounds, the client's PID, tearing hints, capture session counts.
 - A minimized state: `minimize_requested` is reported, but limen does nothing about it and there is no state to tell the window; a WM hides the node if it wants to.
 - Key repeat for bindings, bindings that work while locked, bindings by keycode.
 - How decorations are fitted while a box is being resized (they are scaled with the content for now; nine-slice stretching may follow).

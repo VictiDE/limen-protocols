@@ -50,6 +50,7 @@ Between `limen` and the one window manager. Started from `river-window-managemen
 | `limen_node_v1` | what is placed: targets for position, size, scale, opacity and a rounded clip; stacking; show and hide; motion parameters; the direct-positioning mode |
 | `limen_decoration_v1` | a WM surface attached to a window, moving with it and resized in sync with it |
 | `limen_shell_surface_v1` | a WM surface placed on its own through a node (overview backdrop, switcher) |
+| `limen_view_v1` | a window's content shown a second time through a node of its own (switcher thumbnails) |
 | `limen_output_v1` | an output: connector name and monitor identity, geometry, scale, usable area |
 | `limen_layer_v1` | a layer-shell surface: what it is, where limen put it; the WM can override its position and hide it |
 | `limen_seat_v1` | focus, key and pointer bindings, pointer operations for drags |
@@ -85,6 +86,21 @@ Until the first VictiDE release the protocols may change in incompatible ways, a
 ## Changelog
 
 Revisions of the protocols before the first release. Each is incompatible with the one before, at version 1; the applications pin a revision.
+
+### Third revision (2026-11-30)
+
+From the window frames of metator (its `docs/architecture.md`, "What drawing needs from elsewhere") and the session wiring.
+
+`limen_window_management_v1`:
+
+- `limen_seat_v1.pointer_op_started(x, y)`: where an operation starts, the press of the held button, from which `pointer_op_motion` is measured (it was the pointer when the update was applied).
+- `move_requested` and `resize_requested` carry `x, y`, where the drag starts.
+- `start_pointer_op`: the surface under the pointer gets `wl_pointer.leave`, its implicit grab ends, the release reaches no client.
+- `limen_window_v1.get_view` and `limen_view_v1` (with `get_node`): a window's content shown a second time, live, through a node; no input; drawn while the window has a buffer, whether its own node is shown or not; not while locked.
+- `limen_window_v1.modal`, `icon`, `icon_image`: modal dialogs, the window's own icon (name, and copied images in a file descriptor).
+- `limen_window_manager_v1.bell(window)`: the system bell.
+- `limen_window_v1.set_tag` and `tag` (with the `invalid_tag` error): a string of the WM's own kept with the window and told to the next WM.
+- `sync_next_commit`: a synced decoration commit that waits for its buffer (explicit sync, implicit fences) keeps the window's buffer held until it is ready.
 
 ### Second revision (2026-11-29)
 

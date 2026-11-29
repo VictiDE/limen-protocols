@@ -6,4 +6,4 @@ The Wayland protocols that `limen` adds, as XML, and a Rust crate with generated
 - Design: [docs/architecture.md](docs/architecture.md); the protocols in prose: [window management](docs/window-management.md), [materials](docs/materials.md)
 - Rust: `limen-protocols` crate, features `client` (wayland-client) and `server` (wayland-server)
 
-Status: second revision for milestone 1 (see the changelog in [docs/architecture.md](docs/architecture.md#changelog)). `limen_window_management_v1` and `limen_materials_v1` are written, with bindings and tests; `limen_capture_v1` is not written yet. Expect incompatible changes until the first VictiDE release.
+Status: third revision for milestone 1 (see the changelog in [docs/architecture.md](docs/architecture.md#changelog)). `limen_window_management_v1` and `limen_materials_v1` are written, with bindings and tests; `limen_capture_v1` is not written yet. Expect incompatible changes until the first VictiDE release.
