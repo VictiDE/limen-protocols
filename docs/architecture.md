@@ -46,15 +46,16 @@ Between `limen` and the one window manager. Started from `river-window-managemen
 | Object | Holds |
 |---|---|
 | `limen_window_manager_v1` | the global; one client may bind it (`already_bound` error otherwise); the update sequence |
-| `limen_window_v1` | a toplevel: app id, title, parent, size hints, content size, decoration hint, and for a WM that took over, what is kept of its node; the client's wishes (move, resize, maximize, fullscreen, minimize) arrive as events; the WM closes it, proposes a size, tells it its states |
-| `limen_node_v1` | what is placed: targets for position, size, scale, opacity and a rounded clip; stacking; show and hide; motion parameters; the direct-positioning mode |
+| `limen_window_v1` | a toplevel: app id, title, the client's pid, parent, size hints, content size, decoration hint, and for a WM that took over, what is kept of its node; the client's wishes (move, resize, maximize, fullscreen, minimize) arrive as events; the WM closes it, proposes a size, tells it its states |
+| `limen_node_v1` | what is placed: targets for position, size, scale, opacity and a rounded clip; stacking; show and hide; motion parameters; the direct-positioning mode; or a group, whose position moves its members |
 | `limen_decoration_v1` | a WM surface attached to a window, moving with it and resized in sync with it |
 | `limen_shell_surface_v1` | a WM surface placed on its own through a node (overview backdrop, switcher) |
 | `limen_view_v1` | a window's content shown a second time through a node of its own (switcher thumbnails) |
 | `limen_output_v1` | an output: connector name and monitor identity, geometry, scale, usable area |
 | `limen_layer_v1` | a layer-shell surface: what it is, where limen put it; the WM can override its position and hide it |
-| `limen_seat_v1` | focus, key and pointer bindings, pointer operations for drags |
+| `limen_seat_v1` | focus, key, pointer and gesture bindings, pointer operations for drags, keyboard layouts |
 | `limen_key_binding_v1`, `limen_pointer_binding_v1` | one binding each: enable, disable, pressed, released |
+| `limen_gesture_binding_v1` | one touchpad gesture binding: enable, disable, begin, update, end |
 
 Rules to keep:
 
@@ -86,6 +87,17 @@ Until the first VictiDE release the protocols may change in incompatible ways, a
 ## Changelog
 
 Revisions of the protocols before the first release. Each is incompatible with the one before, at version 1; the applications pin a revision.
+
+### Fourth revision (2026-12-01)
+
+From metator's needs (its `docs/architecture.md`: touchpad scrolling of the strip, window swallowing) and the shell's (the bar's keyboard layout).
+
+`limen_window_management_v1`:
+
+- `limen_seat_v1.get_gesture_binding(kind, fingers, modifiers)` and `limen_gesture_binding_v1` (`enable`, `disable`; `begin(window, x, y)`, `update(dx, dy, dx_unaccelerated, dy_unaccelerated, scale, rotation)` with totals since begin, `end(cancelled, velocity_x, velocity_y)`), with the `gesture_kind` enum (swipe, pinch, hold): a bound gesture reaches no client; its events come with updates, merged between them.
+- `limen_window_manager_v1.get_group` and `limen_node_v1.set_group` (with the `invalid_group` error): a node with only a position, added to its members' positions, so one direct position per update scrolls a strip and one `end_direct` hands it to a spring; destroying it folds its offset into its members.
+- `limen_window_v1.pid(pid, uid, gid)`: the client's credentials, before the first update, not for sandboxed clients; X11 windows carry xwayland-satellite's.
+- `limen_seat_v1.keyboard_layouts`, `keyboard_layout_name`, `keyboard_layout` and `set_keyboard_layout`: the keymap's layouts, the active one, switching.
 
 ### Third revision (2026-11-30)
 
@@ -151,4 +163,4 @@ The protocols as first written for milestone 1.
 ## Open
 
 - How window rules that assign a material to an application window are expressed. Until then: a decoration below the window, with a material region.
-- Gestures and touch in direct mode, and an event for settled motion.
+- Touch in direct mode, direct mode for scale and opacity (a pinch into the overview), and an event for settled motion.

@@ -8,28 +8,30 @@ The protocol between `limen` and the one window manager (`metator`). The XML in 
 |---|---|---|
 | `limen_window_manager_v1` | the global | the update sequence; announces windows, outputs, seats and layers |
 | `limen_window_v1` | `manager.window` event | a toplevel: what the client says about itself, and what the WM tells it |
-| `limen_node_v1` | `window.get_node`, `shell_surface.get_node`, `view.get_node` | what is placed: targets, motion, stacking, clip, direct mode |
+| `limen_node_v1` | `window.get_node`, `shell_surface.get_node`, `view.get_node`, `manager.get_group` | what is placed: targets, motion, stacking, clip, direct mode; or a group of nodes |
 | `limen_decoration_v1` | `window.get_decoration` | a WM surface attached to a window (frame, title bar, shadow) |
 | `limen_shell_surface_v1` | `manager.get_shell_surface` | a WM surface placed on its own (overview backdrop, switcher) |
 | `limen_view_v1` | `window.get_view` | a window's content shown a second time (a switcher thumbnail) |
 | `limen_output_v1` | `manager.output` event | an output: connector name, monitor identity, geometry, scale, usable area |
 | `limen_layer_v1` | `manager.layer` event | a layer-shell surface of some client (the bar) |
-| `limen_seat_v1` | `manager.seat` event | keyboard focus, bindings, pointer operations |
+| `limen_seat_v1` | `manager.seat` event | keyboard focus, bindings, pointer operations, keyboard layouts |
 | `limen_key_binding_v1` | `seat.get_key_binding` | keysym + modifiers → pressed / released |
 | `limen_pointer_binding_v1` | `seat.get_pointer_binding` | button + modifiers → pressed / released |
+| `limen_gesture_binding_v1` | `seat.get_gesture_binding` | touchpad swipe, pinch or hold + fingers + modifiers → begin / update / end |
 
 ### Requests and events
 
-- **limen_window_manager_v1**: requests `stop`, `destroy`, `update_finish`, `update_dirty`, `get_shell_surface`, `exit_session`; events `finished`, `update_start`, `window`, `output`, `seat`, `layer`, `session_locked`, `session_unlocked`, `bell`.
-- **limen_window_v1**: requests `destroy`, `set_decoration_mode`, `close`, `propose_size`, `set_states`, `get_node`, `get_decoration`, `get_view`, `set_tag`; events `closed`, `identifier`, `app_id`, `title`, `parent`, `size_hints`, `dimensions`, `decoration_hint`, `current_node`, `current_clip`, `tag`, `activation_requested`, `urgent`, `modal`, `icon`, `icon_image`, `move_requested`, `resize_requested`, `maximize_requested`, `unmaximize_requested`, `fullscreen_requested`, `exit_fullscreen_requested`, `minimize_requested`.
-- **limen_node_v1**: requests `destroy`, `set_position`, `set_size`, `set_scale`, `set_opacity`, `set_clip`, `show`, `hide`, `place_top`, `place_bottom`, `place_above`, `place_below`, `set_motion_spring`, `set_motion_timed`, `set_motion_instant`, `begin_direct`, `set_direct_position`, `end_direct`; event `direct_started`.
+- **limen_window_manager_v1**: requests `stop`, `destroy`, `update_finish`, `update_dirty`, `get_shell_surface`, `get_group`, `exit_session`; events `finished`, `update_start`, `window`, `output`, `seat`, `layer`, `session_locked`, `session_unlocked`, `bell`.
+- **limen_window_v1**: requests `destroy`, `set_decoration_mode`, `close`, `propose_size`, `set_states`, `get_node`, `get_decoration`, `get_view`, `set_tag`; events `closed`, `identifier`, `pid`, `app_id`, `title`, `parent`, `size_hints`, `dimensions`, `decoration_hint`, `current_node`, `current_clip`, `tag`, `activation_requested`, `urgent`, `modal`, `icon`, `icon_image`, `move_requested`, `resize_requested`, `maximize_requested`, `unmaximize_requested`, `fullscreen_requested`, `exit_fullscreen_requested`, `minimize_requested`.
+- **limen_node_v1**: requests `destroy`, `set_position`, `set_size`, `set_scale`, `set_opacity`, `set_clip`, `show`, `hide`, `place_top`, `place_bottom`, `place_above`, `place_below`, `set_group`, `set_motion_spring`, `set_motion_timed`, `set_motion_instant`, `begin_direct`, `set_direct_position`, `end_direct`; event `direct_started`.
 - **limen_decoration_v1**: requests `destroy`, `set_offset`, `get_popup`, `sync_next_commit`.
 - **limen_shell_surface_v1**: requests `destroy`, `get_node`, `get_popup`, `sync_next_commit`.
 - **limen_view_v1**: requests `destroy`, `get_node`.
 - **limen_output_v1**: request `destroy`; events `removed`, `wl_output`, `name`, `identity`, `geometry`, `scale`, `usable_area`.
 - **limen_layer_v1**: requests `destroy`, `set_position`, `clear_position`, `show`, `hide`; events `closed`, `namespace`, `output`, `layer`, `keyboard_interactivity`, `geometry`.
-- **limen_seat_v1**: requests `destroy`, `focus_window`, `focus_shell_surface`, `focus_layer`, `clear_focus`, `get_key_binding`, `get_pointer_binding`, `set_pointer_tracking`, `start_pointer_op`, `end_pointer_op`; events `removed`, `wl_seat`, `focused_window`, `pointer_position`, `pointer_window`, `window_interaction`, `shell_surface_interaction`, `pointer_op_started`, `pointer_op_motion`, `pointer_op_release`.
+- **limen_seat_v1**: requests `destroy`, `focus_window`, `focus_shell_surface`, `focus_layer`, `clear_focus`, `get_key_binding`, `get_pointer_binding`, `get_gesture_binding`, `set_pointer_tracking`, `start_pointer_op`, `end_pointer_op`, `set_keyboard_layout`; events `removed`, `wl_seat`, `focused_window`, `pointer_position`, `pointer_window`, `window_interaction`, `shell_surface_interaction`, `pointer_op_started`, `pointer_op_motion`, `pointer_op_release`, `keyboard_layouts`, `keyboard_layout_name`, `keyboard_layout`.
 - **limen_key_binding_v1**, **limen_pointer_binding_v1**: requests `destroy`, `enable`, `disable`; events `pressed`, `released`.
+- **limen_gesture_binding_v1**: requests `destroy`, `enable`, `disable`; events `begin`, `update`, `end`.
 
 ## The update sequence
 
@@ -51,7 +53,8 @@ When a created object takes effect:
 | `window.get_node`, `shell_surface.get_node`, `view.get_node` | with the next `update_finish` (the current update's, if one is in progress); a never-placed window then goes on top of the stacking order, in the order of the `get_node` requests, before any stacking request made on it later in that update |
 | `window.get_decoration` | at once: the decoration is drawn with the window from its surface's first commit with a buffer, at offset 0, 0 until `set_offset` applies. To show a new decoration together with an update, commit its first buffer after `sync_next_commit` |
 | `manager.get_shell_surface` | the role at once; the surface is shown once its node has taken effect and it has a buffer |
-| `seat.get_key_binding`, `seat.get_pointer_binding` | at once, but disabled until an `enable` is applied |
+| `manager.get_group` | with the next `update_finish`, like a node |
+| `seat.get_key_binding`, `seat.get_pointer_binding`, `seat.get_gesture_binding` | at once, but disabled until an `enable` is applied |
 
 Destroying a node object (`node.destroy`) leaves the node where it is: requests made on it earlier in the same update still apply at `update_finish`, a direct mode ends with velocity 0, and `get_node` may be made again at once (also in the same update); the new object continues from the node's state.
 
@@ -119,6 +122,18 @@ For a drag or a gesture the WM takes a node's position out of the springs:
 
 Only the position is in direct mode; other properties keep following their targets. `direct_state` is the error for direct requests in the wrong state.
 
+### Groups: many nodes in direct mode at once
+
+Scrolling a strip of columns with a touchpad moves every window of the strip by the same amount, every frame. With nodes alone that is one `set_direct_position` per window per update, and every window's `end_direct` must carry the same velocity in the same update. A **group** is the smallest thing that removes that: `manager.get_group` makes a `limen_node_v1` that has a position and nothing else (no box, nothing drawn, not in the stacking order), and `node.set_group(group)` puts a node into it. A member is drawn at its own position plus the group's; both move with their own motion, so the group's position is the strip's scroll offset, moved by the group's spring, timed curve or direct mode exactly as a node's. The whole strip scrolls with one request per update, and lands with one `end_direct`:
+
+1. A gesture binding's `begin` arrives; the WM calls `group.begin_direct` and gets `direct_started(x, y)`.
+2. Each `update` (totals since begin) is answered with `group.set_direct_position(x + dx, y)`.
+3. At `end` the WM picks the column to land on, calls `group.set_position(landing)` and `group.end_direct(velocity_x, 0)`: the group's spring starts with the fingers' velocity, so the strip keeps its momentum.
+
+Members keep their own targets and motion; a window opening in the middle of a scroll joins the group with its position in strip coordinates. Joining or leaving changes neither the node's own position nor the group's, so the WM sets the position that is right in the new frame of reference in the same update (a node that leaves a group at offset −800 with own position 1000 jumps from 200 to 1000 unless the WM gives it 200). Destroying a group, and the WM going away, folds the group's offset into its members (value, target and velocity), so nothing jumps and a fling under way finishes. A group in a group is `invalid_group`; the other node requests on a group are accepted and change nothing.
+
+Considered and not chosen: a `scroll` request on the output (too specific: the overview's grid and a workspace switch move other sets of nodes), a group interface of its own (it would repeat the node's motion and direct-mode requests and `direct_started` one by one), node parents in general (nesting, scale and opacity inheritance: more than a strip needs; a group can grow into that later).
+
 ## Decorations
 
 A decoration is a WM surface attached to a window with `window.get_decoration(surface, below | above)`. It is part of the window's node: it moves, scales, fades and stacks with it and is not clipped by `set_clip`. `set_offset` places it relative to the top-left corner of the window's content (negative offsets for a frame that surrounds the window). Drawing order inside a window node, bottom to top: decorations below (in creation order), the content and its subsurfaces, decorations above, popups.
@@ -148,6 +163,8 @@ This is the smallest thing that fits the node model: no new geometry, a view nod
 
 ## What a window says about itself
 
+`pid` gives the process, user and group id of the window's client from its connection's credentials, once, before the first `update_start` (right after `identifier`), for window swallowing (metator walks `/proc/PID/stat` up to a terminal). It is not sent for clients behind a sandbox's security context (the peer is the proxy) or where the credentials cannot be read. X11 windows come through xwayland-satellite, one client for all of them: their pid is the satellite's.
+
 Besides app id, title, parent, size hints and the decoration hint: `modal` (a modal dialog, `xdg_wm_dialog_v1`), `icon` and `icon_image` (the window's own icon, `xdg_toplevel_icon_v1`: a name in the icon theme and copies of its images as premultiplied ARGB in a file descriptor; a scene can show the name directly, the pixels once written to a file), and `limen_window_manager_v1.bell` (the system bell, for a window or none). limen does nothing with any of them by itself.
 
 `set_tag` keeps a string of the WM's own with the window, told to a WM that binds later with `tag` (before the first `update_start`, with `current_node`), so a restarted WM can put windows back on the workspaces they were on.
@@ -169,6 +186,8 @@ This answers the open question in the architecture: layers are part of this prot
 - Key bindings: `get_key_binding(keysym, modifiers)`, then `enable` in an update. A matching press goes to the binding instead of the focused client and produces `pressed`, then an update; the release produces `released`. Only the key that completes the binding is withheld: the modifier keys before it reach the focused client, and their release goes to whatever has focus then. Matching is described in the XML: the produced keysym with consumed modifiers removed, or the level-1 keysym with exact modifiers, so both `mod4+exclam` and `mod4+shift+1` work. Active modifiers are xkb's effective ones without lock and mod2; consumed ones are xkb's default (`XKB_CONSUMED_MODE_XKB`) mode. Modifier values are the usual xkb masks (`shift` 1, `ctrl` 4, `mod1` 8, `mod4` 64, ...).
 - Pointer bindings: the same with a Linux button code (`BTN_LEFT` = 0x110). `pressed` carries the window under the pointer at the press (as drawn, null if none) and the pointer's position, so the WM needs no hit test of its own against targets that are still moving.
 - Pointer operations: if no button is held when `start_pointer_op` is applied (a `move_requested` whose button is already up), `pointer_op_release` with velocity 0 comes at once, so the operation can end. `move_requested` and `resize_requested` carry where the drag starts, and `pointer_op_started` says where the operation's motion is measured from (the press of the held button).
+- Gesture bindings: `get_gesture_binding(kind, fingers, modifiers)` for touchpad swipes, pinches and holds. A gesture that matches at its begin belongs to the binding until its end: no client sees it, the WM gets `begin` (what is under the pointer, as `pressed` of a pointer binding), `update` (totals since begin: accelerated and unaccelerated motion, scale, rotation) and `end(cancelled, velocity)`. Like pointer operations' motion, the events come with updates: each is sent before an `update_start`, `begin` and `end` start one, and the totals of several libinput events between two updates are merged into one `update`, because the WM answers them with update state (`set_direct_position`) and should never work through a backlog. Unlike a pointer binding's press, input is not held after `begin`: nothing the WM does then changes where the rest of the gesture goes.
+- Keyboard layouts: the seat reports the keymap's layouts (`keyboard_layouts` with the count, then `keyboard_layout_name` per layout, both again when the keymap changes) and the active one (`keyboard_layout`, also when the keymap's own keys switch it); `set_keyboard_layout(index)` switches. This is what the bar's layout indicator and switcher read through the WM.
 - No binding triggers while the session is locked; focus requests are ignored while locked, and focus returns to what the WM last asked for on unlock.
 
 ## Ownership and lifetime
@@ -198,6 +217,7 @@ This answers the open question in the architecture: layers are part of this prot
 | view | `node_exists` | `get_node` twice |
 | node | `invalid_size`, `invalid_scale`, `invalid_opacity`, `invalid_clip`, `invalid_motion` | values outside their ranges |
 | node | `direct_state` | `begin_direct` twice, or `set_direct_position` / `end_direct` outside direct mode |
+| node | `invalid_group` | `set_group` on a group, or with a node that is not a group |
 | decoration, shell surface | `no_commit` | no commit between `sync_next_commit` and `update_finish` |
 | shell surface | `node_exists` | `get_node` twice |
 
@@ -219,13 +239,13 @@ Specified now, implemented later: `set_scale`, `set_opacity`, `set_clip`, timed 
 
 Left out because the right shape is not known yet. Until the first VictiDE release each can be added to the interfaces at version 1; after it, with `since="2"`.
 
-- Direct mode for scale and opacity, touchpad gestures (swipe, pinch) and touch operations; the overview gesture will need them.
+- Direct mode for scale and opacity, and touch operations (touchpad gestures are bindings since the fourth revision); a pinch into the overview would want a group's scale too.
 - An event when a node's motion has settled (`settled`). Still open: whether it is per node, per property or per update, and whether a WM should be told when a target is reached at all or only ask. Until then, tests and tools that need it use limen's debug socket (`state` reports `settled`); `current_node` reports targets, not whether they are reached.
 - Open and close animations (start values for a new node, keeping a closed window's last frame).
 - The WM overriding an output's usable area, and layer surfaces as nodes (animating the bar).
 - A way to put a material on an application window by rule. Until then the WM can attach a decoration below the window and give that decoration a material region (`limen_materials_v1`), which puts glass behind a translucent window.
 - Cursor control during pointer operations, pointer warping, cursor theme.
-- Window menu requests (`xdg_toplevel.show_window_menu`), window capabilities, configure bounds, the client's PID, tearing hints, capture session counts.
+- Window menu requests (`xdg_toplevel.show_window_menu`), window capabilities, configure bounds, tearing hints, capture session counts.
 - A minimized state: `minimize_requested` is reported, but limen does nothing about it and there is no state to tell the window; a WM hides the node if it wants to.
 - Key repeat for bindings, bindings that work while locked, bindings by keycode.
 - How decorations are fitted while a box is being resized (they are scaled with the content for now; nine-slice stretching may follow).

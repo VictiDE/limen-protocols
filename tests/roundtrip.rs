@@ -396,6 +396,7 @@ mod window_management {
                 .unwrap();
             manager.window(&window);
             window.identifier("w1".into());
+            window.pid(4242, 1000, 100);
             window.app_id(Some("foot".into()));
             window.title(None);
             window.dimensions(800, 600);
@@ -414,15 +415,22 @@ mod window_management {
             request: s_manager::Request,
             _: &(),
             _: &wayland_server::DisplayHandle,
-            _: &mut wayland_server::DataInit<'_, Self>,
+            init: &mut wayland_server::DataInit<'_, Self>,
         ) {
-            if let s_manager::Request::UpdateFinish = request {
-                if !state.in_update {
-                    manager.post_error(s_manager::Error::SequenceOrder, "no update in progress");
-                    return;
+            match request {
+                s_manager::Request::UpdateFinish => {
+                    if !state.in_update {
+                        manager.post_error(s_manager::Error::SequenceOrder, "no update in progress");
+                        return;
+                    }
+                    state.in_update = false;
+                    state.log.push("update_finish".into());
                 }
-                state.in_update = false;
-                state.log.push("update_finish".into());
+                s_manager::Request::GetGroup { id } => {
+                    init.init(id, ());
+                    state.log.push("get_group".into());
+                }
+                _ => {}
             }
         }
     }
@@ -462,6 +470,7 @@ mod window_management {
         ) {
             let entry = match request {
                 s_node::Request::SetPosition { x, y } => format!("set_position {x},{y}"),
+                s_node::Request::SetGroup { group } => format!("set_group {}", group.is_some()),
                 s_node::Request::SetMotionSpring {
                     properties,
                     stiffness,
@@ -485,6 +494,7 @@ mod window_management {
         current: Option<(i32, i32, i32, i32, f64, f64, u32)>,
         current_clip: Option<(i32, i32, i32, i32)>,
         nodes: Vec<LimenNodeV1>,
+        pids: Vec<(i32, u32, u32)>,
         updates: u32,
     }
 
@@ -513,13 +523,16 @@ mod window_management {
                 c_manager::Event::Window { id } => state.windows.push(id),
                 c_manager::Event::UpdateStart => {
                     state.updates += 1;
+                    let group = manager.get_group(qh, ());
                     for window in &state.windows {
                         window.propose_size(640, 480);
                         let node = window.get_node(qh, ());
                         node.set_position(100, -50);
                         node.set_motion_spring(c_node::Property::Position | c_node::Property::Size, 800.0, 1.0);
+                        node.set_group(Some(&group));
                         state.nodes.push(node);
                     }
+                    state.nodes.push(group);
                     manager.update_finish();
                 }
                 _ => {}
@@ -542,6 +555,7 @@ mod window_management {
         ) {
             match event {
                 c_window::Event::AppId { app_id } => state.app_ids.push(app_id),
+                c_window::Event::Pid { pid, uid, gid } => state.pids.push((pid, uid, gid)),
                 c_window::Event::Dimensions { width, height } => state.dimensions = Some((width, height)),
                 c_window::Event::CurrentNode {
                     x,
@@ -587,6 +601,7 @@ mod window_management {
         assert_eq!(wm.updates, 1);
         assert_eq!(wm.windows.len(), 1);
         assert_eq!(wm.app_ids, vec![Some("foot".to_string())]);
+        assert_eq!(wm.pids, vec![(4242, 1000, 100)]);
         assert_eq!(wm.dimensions, Some((800, 600)));
         assert_eq!(wm.current, Some((40, 30, 0, 0, 1.0, 0.75, 1)));
         assert_eq!(wm.current_clip, Some((0, 0, 800, 600)));
@@ -595,10 +610,12 @@ mod window_management {
         assert_eq!(
             server.log,
             [
+                "get_group",
                 "propose_size 640x480",
                 "get_node",
                 "set_position 100,-50",
                 "spring 3 800 1",
+                "set_group true",
                 "update_finish"
             ]
         );
