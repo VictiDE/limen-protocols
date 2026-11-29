@@ -53,7 +53,7 @@ Between `limen` and the one window manager. Started from `river-window-managemen
 | `limen_view_v1` | a window's content shown a second time through a node of its own (switcher thumbnails) |
 | `limen_output_v1` | an output: connector name and monitor identity, geometry, scale, usable area, whether it is the primary one |
 | `limen_layer_v1` | a layer-shell surface: what it is, where limen put it; the WM can override its position and hide it |
-| `limen_seat_v1` | focus, key, pointer and gesture bindings, pointer operations for drags, keyboard layouts |
+| `limen_seat_v1` | focus, key, pointer and gesture bindings, pointer operations for drags, keyboard layouts, Caps Lock and Num Lock |
 | `limen_key_binding_v1`, `limen_pointer_binding_v1` | one binding each: enable, disable, pressed, released |
 | `limen_gesture_binding_v1` | one touchpad gesture binding: enable, disable, begin, update, end |
 
@@ -87,6 +87,16 @@ Until the first VictiDE release the protocols may change in incompatible ways, a
 ## Changelog
 
 Revisions of the protocols before the first release. Each is incompatible with the one before, at version 1; the applications pin a revision.
+
+### Fifth revision
+
+From the shell's needs (victi-shell `docs/architecture.md`, "What the overlays need from elsewhere": the bar and the on-screen display showing Caps Lock and Num Lock while another client has the keyboard).
+
+`limen_window_management_v1`:
+
+- `limen_seat_v1.keyboard_locks(locks)` with the `keyboard_locks` bitfield (`caps_lock`, `num_lock`): which locks are on, by xkb's indicators of the seat's keyboard state; sent after `keyboard_layout` in the seat's first update and on change, a change alone starting an update.
+
+Like every revision before the first release it is incompatible with the fourth: the new event changes the seat's event opcodes after `keyboard_layout`, and a WM built on the fourth revision fails on an event it does not know. limen, metator and everything built on `limen-protocols` move to it together.
 
 ### Fourth revision (2026-12-01)
 

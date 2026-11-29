@@ -1965,6 +1965,31 @@
       <arg name="index" type="uint" summary="the active layout, from 0"/>
     </event>
 
+    <enum name="keyboard_locks" bitfield="true">
+      <description summary="a set of lock keys that are on">
+        The lock keys whose lights are on.
+      </description>
+      <entry name="none" value="0" summary="no lock is on"/>
+      <entry name="caps_lock" value="1" summary="Caps Lock is on"/>
+      <entry name="num_lock" value="2" summary="Num Lock is on"/>
+    </enum>
+
+    <event name="keyboard_locks">
+      <description summary="which lock keys are on">
+        Whether Caps Lock and Num Lock are on, as the keyboard's lights show
+        them: xkb's Caps Lock and Num Lock indicators of the seat's keyboard
+        state, which in the usual keymaps follow the locked lock and mod2
+        modifiers. The state is the seat's, whichever surface has the
+        keyboard and also while none has it, so a window manager or its
+        shell can show it without being focused.
+
+        Sent after keyboard_layout before the first update_start after the
+        seat event, and whenever the state changes, by a key or by a change
+        of keymap. A change alone starts an update.
+      </description>
+      <arg name="locks" type="uint" enum="keyboard_locks" summary="the locks that are on"/>
+    </event>
+
     <request name="set_keyboard_layout">
       <description summary="switch the keyboard layout">
         Make layout index the active one, for every client (the bar's layout
