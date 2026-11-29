@@ -46,11 +46,11 @@ Between `limen` and the one window manager. Started from `river-window-managemen
 | Object | Holds |
 |---|---|
 | `limen_window_manager_v1` | the global; one client may bind it (`already_bound` error otherwise); the update sequence |
-| `limen_window_v1` | a toplevel: app id, title, parent, size hints, content size, decoration hint; the client's wishes (move, resize, maximize, fullscreen, minimize) arrive as events; the WM closes it, proposes a size, tells it its states |
+| `limen_window_v1` | a toplevel: app id, title, parent, size hints, content size, decoration hint, and for a WM that took over, what is kept of its node; the client's wishes (move, resize, maximize, fullscreen, minimize) arrive as events; the WM closes it, proposes a size, tells it its states |
 | `limen_node_v1` | what is placed: targets for position, size, scale, opacity and a rounded clip; stacking; show and hide; motion parameters; the direct-positioning mode |
 | `limen_decoration_v1` | a WM surface attached to a window, moving with it and resized in sync with it |
 | `limen_shell_surface_v1` | a WM surface placed on its own through a node (overview backdrop, switcher) |
-| `limen_output_v1` | an output: geometry, scale, usable area |
+| `limen_output_v1` | an output: connector name and monitor identity, geometry, scale, usable area |
 | `limen_layer_v1` | a layer-shell surface: what it is, where limen put it; the WM can override its position and hide it |
 | `limen_seat_v1` | focus, key and pointer bindings, pointer operations for drags |
 | `limen_key_binding_v1`, `limen_pointer_binding_v1` | one binding each: enable, disable, pressed, released |
@@ -68,9 +68,9 @@ Differences from the first sketch of this page: the direct-positioning mode live
 
 Between `limen` and any client that wants glass under its surface.
 
-- `limen_material_manager_v1`: the global; tells clients whether high-contrast mode is on.
+- `limen_material_manager_v1`: the global; tells clients whether high-contrast mode is on, and the colour regions are filled with then.
 - `limen_surface_materials_v1`: one per surface, holding a list of regions.
-- `limen_material_region_v1`: one region, a rounded rectangle with blur, refraction, frost, tint (colour and amount) and rim light. Double-buffered, applied on the surface's commit.
+- `limen_material_region_v1`: one region, a rounded rectangle (fractional, `wl_fixed`) with an opacity, blur, refraction, frost, tint (colour and amount) and rim light. Double-buffered, applied on the surface's commit.
 
 Regions are objects rather than one "set the list" request, so parameters can be added later as new requests without changing the existing ones. High contrast is the compositor's switch, not a parameter; the protocol only reports it.
 
@@ -82,9 +82,44 @@ Between `limen` and `victi-portal`. Lists what can be captured (outputs, windows
 
 Until the first VictiDE release the protocols may change in incompatible ways, and the other repositories pin an exact revision of this one. After that release, the usual Wayland rule holds: a `v1` interface only grows, and a breaking change means `v2`.
 
+## Changelog
+
+Revisions of the protocols before the first release. Each is incompatible with the one before, at version 1; the applications pin a revision.
+
+### Second revision (2026-11-29)
+
+From the first integration of limen, metator and scaena and the questions of limen's implementer.
+
+`limen_window_management_v1`:
+
+- `limen_output_v1.name` (the connector, `DP-1`, `HEADLESS-1`) and `limen_output_v1.identity` (make, model, serial number; each may be null), sent once, so a WM can remember outputs.
+- `limen_window_v1.current_node` and `current_clip`: what a previous WM (or the fallback policy) left of a placed window's node (targets of position, box size, scale, opacity, clip, and whether it is shown), in the first update.
+- `limen_seat_v1.focused_window`: the window keyboard focus is on, in the first update.
+- `window` events come in stacking order, bottom to top (placed windows first), so a WM that takes over learns the order without restating it.
+- A node starts shown even if the previous WM hid it; motion parameters of a new node object start at the default.
+- A new node goes on top when its `get_node` takes effect, in request order, before stacking requests on it later in the same update.
+- Destroying a node: earlier requests of the update still apply, direct mode ends with velocity 0, and `get_node` may be made again at once.
+- Destroying a window, output, seat or layer object before it is gone: not announced again to that WM.
+- When creation requests take effect: nodes with the next `update_finish`; decorations, shell-surface roles and bindings at once.
+- Focus: a focused window is activated in its next configure, gets the keyboard once it has a buffer; `hide` does not move focus.
+- Key bindings: only the completing key is withheld, modifiers reach the client; which modifiers count (xkb effective without lock and mod2) and which are consumed (`XKB_CONSUMED_MODE_XKB`).
+- Timeouts: holds a few hundred milliseconds, unresponsive several seconds; what bounds a commit held by `sync_next_commit`.
+- The layer namespace is how a WM tells layer surfaces apart.
+
+`limen_materials_v1`:
+
+- `set_rounded_rect` takes `wl_fixed` coordinates and sizes.
+- `limen_material_region_v1.set_opacity`, multiplied with the node's opacity.
+- `contrast` carries the high-contrast fill colour; every region is filled with that one colour.
+- Colour space and transfer of every colour and amount; what frost (roughness, no grain), refraction (depth and width, clamped to half the smaller side), blur (σ, clamped to 64) and rim light (linear white) mean; regions larger than the surface are cut, not reshaped; values beyond a limit are clamped, not errors.
+
+### First revision
+
+The protocols as first written for milestone 1.
+
 ## First milestone
 
-`limen_window_management_v1` with windows, nodes with a position and size target and springs, one decoration per window in sync, outputs, the layer geometry of the bar and key bindings. `limen_materials_v1` with the rounded rectangle, blur and tint. No capture protocol yet. The exact subset is listed in window-management.md; everything else in the XML is specified so the WM can be written against it, and limen accepts it before it implements it.
+`limen_window_management_v1` with windows, nodes with a position and size target and springs, one decoration per window in sync, outputs, the layer geometry of the bar and key bindings. `limen_materials_v1` with the rounded rectangle, blur and tint (limen now draws every parameter). No capture protocol yet. The exact subset is listed in window-management.md; everything else in the XML is specified so the WM can be written against it, and limen accepts it before it implements it.
 
 ## Decided since the first sketch
 
