@@ -710,8 +710,9 @@
         The window manager no longer uses this object. The node stays where it
         is, as if the window manager had disconnected: requests made on it
         earlier in the same update still take effect with update_finish, and
-        if it is in direct mode, direct mode ends then as with end_direct and
-        a velocity of 0.
+        if it is in direct mode, direct mode ends as with end_direct and a
+        velocity of 0: with update_finish if the node is destroyed during an
+        update, at once otherwise.
 
         From this request on the window or shell surface has no node object,
         so get_node may be made for it again, also in the same update. The
