@@ -225,9 +225,10 @@
 
     <event name="seat">
       <description summary="a new seat">
-        A new seat appeared. Its wl_seat global name (and, in the first
-        update, the focused window) follow as events on the new object before
-        the update_start event.
+        A new seat appeared. Its wl_seat global name, keyboard layouts and
+        locks, the states of its switches (and, in the first update, the
+        focused window) follow as events on the new object before the
+        update_start event.
       </description>
       <arg name="id" type="new_id" interface="limen_seat_v1" summary="the new seat"/>
     </event>
@@ -244,9 +245,12 @@
     <event name="session_locked">
       <description summary="the session was locked">
         The session is locked (ext-session-lock). While it is locked, the
-        compositor shows only lock surfaces, triggers no bindings and ignores
-        focus requests. Other update state requests are accepted and take
-        effect, invisibly, behind the lock.
+        compositor shows only lock surfaces, triggers no bindings (except
+        key bindings given when_locked with limen_key_binding_v1.set_switches,
+        within the rule described there) and ignores focus requests and
+        limen_seat_v1.toggle_shortcuts_inhibitor. Other update state
+        requests are accepted and take effect, invisibly, behind the lock.
+        Seat state (keyboard layouts and locks, switches) is still reported.
 
         If the session is locked when this object is created, this event is
         sent in the first update.
@@ -1712,7 +1716,8 @@
     <description summary="a seat: keyboard focus, bindings, pointer operations">
       One user's set of input devices. Through it the window manager routes
       keyboard focus, defines key and pointer bindings, and runs pointer
-      operations for interactive moves and resizes.
+      operations for interactive moves and resizes; it learns the keyboard's
+      layouts and locks and the state of switches such as a laptop's lid.
     </description>
 
     <enum name="modifiers" bitfield="true">
@@ -1935,6 +1940,50 @@
       <arg name="modifiers" type="uint" enum="modifiers" summary="the modifiers that must be held"/>
     </request>
 
+    <request name="toggle_shortcuts_inhibitor">
+      <description summary="release or restore the focused surface's shortcuts inhibitor">
+        The user ran the window manager's action for taking the keyboard
+        back from a client that inhibits keyboard shortcuts
+        (zwp_keyboard_shortcuts_inhibit_manager_v1: a remote desktop or a
+        virtual machine that wants every key), or for giving it back.
+
+        When the update is applied, the compositor looks at the surface
+        that has keyboard focus on this seat then (after the focus requests
+        of the same update):
+
+        - if that surface's inhibitor is active, the compositor releases
+          it: the inhibitor becomes inactive (its client gets
+          zwp_keyboard_shortcuts_inhibitor_v1.inactive), and every enabled
+          key binding triggers again while that surface has focus;
+        - if that surface's inhibitor was released by this request, the
+          compositor activates it again (its client gets active), and only
+          bindings with the not_inhibitable switch trigger while that
+          surface has focus.
+
+        A release belongs to the surface and lasts until this request is
+        made again while the surface has keyboard focus, or until the
+        surface is destroyed. It lasts across focus leaving the surface
+        and coming back (the inhibitor is not activated again when focus
+        returns), and across the client destroying its inhibitor and making
+        a new one for the surface (the new one starts released). It is the
+        compositor's state: it stays when the window manager goes away, and
+        a window manager is never told whether a surface's inhibitor is
+        active or released.
+
+        Ignored while the session is locked (no inhibitor is active then),
+        when no surface has keyboard focus, when the focused surface has no
+        inhibitor, and when the compositor keeps that inhibitor inactive by
+        its own policy (for example a sandboxed client's). Nothing else
+        happens: no event is sent and no update is started.
+
+        The key binding that runs this action needs the not_inhibitable
+        switch (limen_key_binding_v1.set_switches): without it the active
+        inhibitor takes the binding's key and the action never runs.
+
+        Update state.
+      </description>
+    </request>
+
     <event name="keyboard_layouts">
       <description summary="the layouts of the keymap">
         The keyboard's keymap has count layouts (xkb groups, as limen.toml or
@@ -1979,15 +2028,62 @@
         Whether Caps Lock and Num Lock are on, as the keyboard's lights show
         them: xkb's Caps Lock and Num Lock indicators of the seat's keyboard
         state, which in the usual keymaps follow the locked lock and mod2
-        modifiers. The state is the seat's, whichever surface has the
-        keyboard and also while none has it, so a window manager or its
-        shell can show it without being focused.
+        modifiers. A keymap without such an indicator reports that lock as
+        off. The state is the seat's, whichever surface has the keyboard
+        and also while none has it, so a window manager or its shell can
+        show it without being focused.
 
-        Sent after keyboard_layout before the first update_start after the
-        seat event, and whenever the state changes, by a key or by a change
-        of keymap. A change alone starts an update.
+        Sent once before the first update_start after the seat event, after
+        keyboard_layout, and then whenever the state changes, by a key or by
+        a change of keymap (after the layout events that a new keymap
+        sends); only a state that differs from the last one sent is sent. A
+        change alone starts an update. Also sent while the session is
+        locked.
       </description>
       <arg name="locks" type="uint" enum="keyboard_locks" summary="the locks that are on"/>
+    </event>
+
+    <enum name="switch_kind">
+      <entry name="lid" value="1" summary="a laptop's lid switch: on while the lid is closed"/>
+      <entry name="tablet_mode" value="2"
+        summary="a convertible's tablet-mode switch: on while it is in tablet mode"/>
+    </enum>
+
+    <enum name="switch_state">
+      <entry name="off" value="0" summary="off: the lid is open, or the device is not in tablet mode"/>
+      <entry name="on" value="1" summary="on: the lid is closed, or the device is in tablet mode"/>
+    </enum>
+
+    <event name="switch_toggled">
+      <description summary="a lid or tablet-mode switch changed">
+        The state of one of the seat's switches: the lid switch of a laptop
+        or the tablet-mode switch of a convertible, as the input devices
+        that have one report it (libinput's switch events). With several
+        devices that have the same kind of switch, the switch is on while
+        any of them is on.
+
+        Sent once before the first update_start after the seat event, after
+        keyboard_locks, for each kind of switch whose state the compositor
+        knows: each kind a device of the seat has (a switch is off until its
+        device reports it on). A kind no device has is not sent: a desktop
+        without a lid gets no lid event. Then sent whenever a switch's state
+        changes, including when a device with a kind of switch the seat had
+        none of appears; a device going away sends nothing. Every change is
+        sent, in order, none merged with another, and only a state that
+        differs from the last one sent for that kind is sent: a lid closed
+        and opened again between two updates sends on and then off before
+        one update_start. A change alone starts an update. Also sent while
+        the session is locked.
+
+        The compositor acts on switches by its own policy, whatever the
+        window manager does: limen turns a laptop's built-in panel off while
+        the lid is closed and another output is enabled (the output events
+        that follow are ordinary ones, in the same update or a later one).
+        This event changes nothing by itself; it lets the window manager run
+        its own bindings or scripts for a switch.
+      </description>
+      <arg name="kind" type="uint" enum="switch_kind" summary="which switch"/>
+      <arg name="state" type="uint" enum="switch_state" summary="its new state"/>
     </event>
 
     <request name="set_keyboard_layout">
@@ -2075,14 +2171,31 @@
       enabled, a key press that matches it is not sent to the focused client;
       the pressed event is sent instead, followed by an update. The compositor
       processes no further input of the seat until that update is finished,
-      for at most a compositor-defined time.
+      for at most a compositor-defined time (not while the session is
+      locked: see set_switches).
 
       Only the key that completes the binding is withheld. Modifier keys
       pressed before it are delivered as usual, and their release goes to
       whichever surface has keyboard focus at that time.
 
-      Bindings do not trigger while the session is locked. If several enabled
-      bindings match one key press, the one created last triggers.
+      Bindings do not trigger while the session is locked, unless
+      set_switches gave them when_locked, and then only within the
+      compositor's rule that no binding takes a key the lock could need for
+      a password (see set_switches). Bindings do not trigger while the
+      surface with keyboard focus has an active keyboard shortcuts
+      inhibitor, unless set_switches gave them not_inhibitable. A binding
+      that may not trigger is passed over as if it did not exist; if no
+      binding may, the key and its release go where they would go without
+      bindings (to the lock surface, or to the inhibiting client).
+
+      If several enabled bindings that may trigger match one key press, the
+      one created last triggers.
+
+      A key that triggered a binding stays the binding's until it is
+      released, whatever happens in between (the binding disabled, its
+      switches changed, the session locked or unlocked, an inhibitor
+      activated): the release reaches no client, and released is sent
+      unless the binding was destroyed.
     </description>
 
     <request name="destroy" type="destructor">
@@ -2108,6 +2221,104 @@
 
         Update state.
       </description>
+    </request>
+
+    <enum name="switches" bitfield="true">
+      <description summary="when a binding triggers despite a lock or an inhibitor">
+        Situations in which the binding triggers although, by default, it
+        would not.
+      </description>
+      <entry name="none" value="0"
+        summary="the default: not while locked, not while an inhibitor is active"/>
+      <entry name="when_locked" value="1"
+        summary="may trigger while the session is locked, within the compositor's lock rule"/>
+      <entry name="not_inhibitable" value="2"
+        summary="triggers even while the focused surface has an active shortcuts inhibitor"/>
+    </enum>
+
+    <request name="set_switches">
+      <description summary="let the binding trigger while locked or past an inhibitor">
+        Set the binding's switches, replacing the previous set. A binding
+        that never had this request has none (0), which is the behaviour of
+        a binding without switches: it does not trigger while the session
+        is locked or while an inhibitor is active. The window manager makes
+        this request after get_key_binding, usually in the update that
+        enables the binding, and again whenever the switches it wants for
+        the binding change. Bits that the switches enum does not define are
+        ignored. Like enable, the new set takes effect with the update, from
+        the frame it is applied in, for key presses from then on; a key the
+        binding took earlier stays the binding's until its release.
+
+        when_locked: the binding may trigger while the session is locked
+        (ext-session-lock). The compositor still keeps every key that the
+        lock surface could need for a password. While the session is
+        locked, a key press triggers a when_locked binding only if one of
+        these holds:
+
+        - the binding's modifiers include ctrl, mod1 (Alt) or mod4 (Super),
+          and the key is not a modifier key;
+        - the key types no character, and it is neither an editing key nor
+          a modifier key.
+
+        These are decided on the keysyms the key produces in the seat's
+        current keyboard state, the ones the lock surface would receive
+        (xkb_state_key_get_syms):
+
+        - it types no character when none of them has a Unicode value
+          (xkb_keysym_to_utf32 gives 0): function keys, Print, media and
+          other XF86 keys;
+        - it is an editing key when one of them is BackSpace, Tab,
+          ISO_Left_Tab, Linefeed, Clear, Return, Escape, Delete, Insert,
+          Home, End, Begin, Page_Up, Page_Down, Left, Right, Up, Down, or a
+          keypad form of these (KP_Tab, KP_Enter, KP_Home, KP_Left, KP_Up,
+          KP_Right, KP_Down, KP_Page_Up, KP_Page_Down, KP_End, KP_Begin,
+          KP_Insert, KP_Delete): keysyms 0xff08 to 0xff0b, 0xff0d, 0xff1b,
+          0xff50 to 0xff58, 0xff63, 0xffff, 0xfe20, 0xff89, 0xff8d and 0xff95
+          to 0xff9f;
+        - it is a modifier key when one of them is Shift_L to Hyper_R
+          (0xffe1 to 0xffee: Shift, Control, Caps_Lock, Shift_Lock, Meta,
+          Alt, Super, Hyper), ISO_Lock to ISO_Level5_Lock (0xfe01 to 0xfe13:
+          AltGr as ISO_Level3_Shift, the layout switches such as
+          ISO_Next_Group), Mode_switch (0xff7e) or Num_Lock (0xff7f).
+
+        A key press that does not pass this rule triggers no when_locked
+        binding: the press and its release go to the lock surface, as if
+        the binding did not exist. Bindings without when_locked never
+        trigger while the session is locked. Of the bindings that match a
+        press while the session is locked, only those with when_locked that
+        pass the rule are considered, and the one created last of them
+        triggers.
+
+        While the session is locked, a binding that triggers sends pressed
+        and released as at any other time, and pressed starts an update as
+        usual; but the compositor does not hold the seat's input until that
+        update is finished: the keys that follow go to the lock surface at
+        once, because the lock never waits for the window manager. The
+        window manager's requests in that update are applied as usual
+        (focus requests and toggle_shortcuts_inhibitor are ignored while
+        locked). A binding that passes the rule triggers whether or not the
+        lock surface can take keys yet, and also when the lock client has
+        gone and the screen is blank. A key that a binding took stays the
+        binding's when the session is locked or unlocked while it is held,
+        with or without when_locked: its release reaches no client and
+        released is sent.
+
+        not_inhibitable: the binding triggers even while the surface with
+        keyboard focus has an active keyboard shortcuts inhibitor
+        (zwp_keyboard_shortcuts_inhibitor_v1). Without it, an active
+        inhibitor takes the key: the press and its release go to that
+        surface, as if the binding did not exist. While an inhibitor is
+        active, of the bindings that match a press only those with
+        not_inhibitable are considered, and the one created last of them
+        triggers. An inhibitor released with
+        limen_seat_v1.toggle_shortcuts_inhibitor is not active, so every
+        binding triggers then; the binding that runs that toggle needs
+        not_inhibitable itself. While the session is locked no inhibitor is
+        active, so not_inhibitable changes nothing then.
+
+        Update state.
+      </description>
+      <arg name="flags" type="uint" enum="switches" summary="the new set of switches"/>
     </request>
 
     <event name="pressed">
