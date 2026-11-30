@@ -360,12 +360,20 @@ mod window_management {
     use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, globals::GlobalListContents};
     use wayland_server::Resource;
 
+    use client::limen_key_binding_v1::{self as c_key_binding, LimenKeyBindingV1};
     use client::limen_node_v1::{self as c_node, LimenNodeV1};
+    use client::limen_seat_v1::{self as c_seat, LimenSeatV1};
     use client::limen_window_manager_v1::{self as c_manager, LimenWindowManagerV1};
     use client::limen_window_v1::{self as c_window, LimenWindowV1};
+    use server::limen_key_binding_v1 as s_key_binding;
     use server::limen_node_v1 as s_node;
+    use server::limen_seat_v1 as s_seat;
     use server::limen_window_manager_v1 as s_manager;
     use server::limen_window_v1 as s_window;
+    use wayland_client::WEnum;
+
+    /// XF86AudioMute, a key that types no character.
+    const AUDIO_MUTE: u32 = 0x1008_ff12;
 
     /// A window manager compositor double: one window, one update, and a log
     /// of what the window manager asked for.
@@ -402,6 +410,17 @@ mod window_management {
             window.dimensions(800, 600);
             window.current_node(40, 30, 0, 0, 1.0, 0.75, 1);
             window.current_clip(0, 0, 800, 600, 8.0, 8.0, 8.0, 8.0);
+            let seat = client
+                .create_resource::<s_seat::LimenSeatV1, (), Self>(handle, manager.version(), ())
+                .unwrap();
+            manager.seat(&seat);
+            seat.wl_seat(7);
+            seat.keyboard_layouts(1);
+            seat.keyboard_layout_name(0, "English (US)".into());
+            seat.keyboard_layout(0);
+            seat.keyboard_locks(s_seat::KeyboardLocks::CapsLock | s_seat::KeyboardLocks::NumLock);
+            seat.switch_toggled(s_seat::SwitchKind::Lid, s_seat::SwitchState::On);
+            seat.switch_toggled(s_seat::SwitchKind::TabletMode, s_seat::SwitchState::Off);
             state.in_update = true;
             manager.update_start();
         }
@@ -458,6 +477,50 @@ mod window_management {
         }
     }
 
+    impl wayland_server::Dispatch<s_seat::LimenSeatV1, ()> for Server {
+        fn request(
+            state: &mut Self,
+            _: &wayland_server::Client,
+            _: &s_seat::LimenSeatV1,
+            request: s_seat::Request,
+            _: &(),
+            _: &wayland_server::DisplayHandle,
+            init: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            let entry = match request {
+                s_seat::Request::GetKeyBinding { id, keysym, modifiers } => {
+                    init.init(id, ());
+                    let modifiers = modifiers.into_result().unwrap();
+                    format!("get_key_binding {keysym:#x} {}", modifiers.bits())
+                }
+                s_seat::Request::ToggleShortcutsInhibitor => "toggle_shortcuts_inhibitor".into(),
+                other => format!("seat {other:?}"),
+            };
+            state.log.push(entry);
+        }
+    }
+
+    impl wayland_server::Dispatch<s_key_binding::LimenKeyBindingV1, ()> for Server {
+        fn request(
+            state: &mut Self,
+            _: &wayland_server::Client,
+            _: &s_key_binding::LimenKeyBindingV1,
+            request: s_key_binding::Request,
+            _: &(),
+            _: &wayland_server::DisplayHandle,
+            _: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            let entry = match request {
+                s_key_binding::Request::SetSwitches { flags } => {
+                    format!("set_switches {}", flags.into_result().unwrap().bits())
+                }
+                s_key_binding::Request::Enable => "enable".into(),
+                other => format!("key binding {other:?}"),
+            };
+            state.log.push(entry);
+        }
+    }
+
     impl wayland_server::Dispatch<s_node::LimenNodeV1, ()> for Server {
         fn request(
             state: &mut Self,
@@ -495,6 +558,10 @@ mod window_management {
         current_clip: Option<(i32, i32, i32, i32)>,
         nodes: Vec<LimenNodeV1>,
         pids: Vec<(i32, u32, u32)>,
+        seats: Vec<LimenSeatV1>,
+        keyboard_locks: Option<c_seat::KeyboardLocks>,
+        switches: Vec<(c_seat::SwitchKind, c_seat::SwitchState)>,
+        key_bindings: Vec<LimenKeyBindingV1>,
         updates: u32,
     }
 
@@ -521,6 +588,7 @@ mod window_management {
         ) {
             match event {
                 c_manager::Event::Window { id } => state.windows.push(id),
+                c_manager::Event::Seat { id } => state.seats.push(id),
                 c_manager::Event::UpdateStart => {
                     state.updates += 1;
                     let group = manager.get_group(qh, ());
@@ -533,6 +601,15 @@ mod window_management {
                         state.nodes.push(node);
                     }
                     state.nodes.push(group);
+                    for seat in &state.seats {
+                        let binding = seat.get_key_binding(AUDIO_MUTE, c_seat::Modifiers::empty(), qh, ());
+                        binding.set_switches(
+                            c_key_binding::Switches::WhenLocked | c_key_binding::Switches::NotInhibitable,
+                        );
+                        binding.enable();
+                        seat.toggle_shortcuts_inhibitor();
+                        state.key_bindings.push(binding);
+                    }
                     manager.update_finish();
                 }
                 _ => {}
@@ -541,6 +618,7 @@ mod window_management {
 
         wayland_client::event_created_child!(Wm, LimenWindowManagerV1, [
             c_manager::EVT_WINDOW_OPCODE => (LimenWindowV1, ()),
+            c_manager::EVT_SEAT_OPCODE => (LimenSeatV1, ()),
         ]);
     }
 
@@ -574,7 +652,30 @@ mod window_management {
         }
     }
 
+    impl Dispatch<LimenSeatV1, ()> for Wm {
+        fn event(
+            state: &mut Self,
+            _: &LimenSeatV1,
+            event: c_seat::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                c_seat::Event::KeyboardLocks {
+                    locks: WEnum::Value(locks),
+                } => state.keyboard_locks = Some(locks),
+                c_seat::Event::SwitchToggled {
+                    kind: WEnum::Value(kind),
+                    state: WEnum::Value(switch_state),
+                } => state.switches.push((kind, switch_state)),
+                _ => {}
+            }
+        }
+    }
+
     wayland_client::delegate_noop!(Wm: ignore LimenNodeV1);
+    wayland_client::delegate_noop!(Wm: ignore LimenKeyBindingV1);
 
     #[test]
     fn one_update_reaches_the_server() {
@@ -605,6 +706,17 @@ mod window_management {
         assert_eq!(wm.dimensions, Some((800, 600)));
         assert_eq!(wm.current, Some((40, 30, 0, 0, 1.0, 0.75, 1)));
         assert_eq!(wm.current_clip, Some((0, 0, 800, 600)));
+        assert_eq!(
+            wm.keyboard_locks,
+            Some(c_seat::KeyboardLocks::CapsLock | c_seat::KeyboardLocks::NumLock)
+        );
+        assert_eq!(
+            wm.switches,
+            [
+                (c_seat::SwitchKind::Lid, c_seat::SwitchState::On),
+                (c_seat::SwitchKind::TabletMode, c_seat::SwitchState::Off)
+            ]
+        );
 
         let server = server.finish();
         assert_eq!(
@@ -616,6 +728,10 @@ mod window_management {
                 "set_position 100,-50",
                 "spring 3 800 1",
                 "set_group true",
+                "get_key_binding 0x1008ff12 0",
+                "set_switches 3",
+                "enable",
+                "toggle_shortcuts_inhibitor",
                 "update_finish"
             ]
         );
