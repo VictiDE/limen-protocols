@@ -53,8 +53,9 @@ Between `limen` and the one window manager. Started from `river-window-managemen
 | `limen_view_v1` | a window's content shown a second time through a node of its own (switcher thumbnails) |
 | `limen_output_v1` | an output: connector name and monitor identity, geometry, scale, usable area, whether it is the primary one |
 | `limen_layer_v1` | a layer-shell surface: what it is, where limen put it; the WM can override its position and hide it |
-| `limen_seat_v1` | focus, key, pointer and gesture bindings, pointer operations for drags, keyboard layouts, Caps Lock and Num Lock |
-| `limen_key_binding_v1`, `limen_pointer_binding_v1` | one binding each: enable, disable, pressed, released |
+| `limen_seat_v1` | focus, key, pointer and gesture bindings, pointer operations for drags, keyboard layouts, Caps Lock and Num Lock, the shortcuts-inhibitor toggle, lid and tablet-mode switches |
+| `limen_key_binding_v1` | one key binding: enable, disable, switches (while locked, past a shortcuts inhibitor), pressed, released |
+| `limen_pointer_binding_v1` | one pointer binding: enable, disable, pressed, released |
 | `limen_gesture_binding_v1` | one touchpad gesture binding: enable, disable, begin, update, end |
 
 Rules to keep:
@@ -86,17 +87,20 @@ Until the first VictiDE release the protocols may change in incompatible ways, a
 
 ## Changelog
 
-Revisions of the protocols before the first release. Each is incompatible with the one before, at version 1; the applications pin a revision.
+Revisions of the protocols before the first release. Each is incompatible with the one before, at version 1; the applications pin a revision. A new request, event or enum goes next to the messages it belongs with, not at the end of its interface, so the opcodes after it change; that is fine only because no revision promises compatibility with the one before.
 
 ### Fifth revision
 
-From the shell's needs (victi-shell `docs/architecture.md`, "What the overlays need from elsewhere": the bar and the on-screen display showing Caps Lock and Num Lock while another client has the keyboard).
+From the shell's needs (victi-shell `docs/architecture.md`, "What the overlays need from elsewhere": the bar and the on-screen display showing Caps Lock and Num Lock while another client has the keyboard) and the window manager's bindings (keys that work on the lock screen or past a remote desktop's shortcuts inhibitor, the inhibitor toggle, the lid and tablet-mode switches).
 
 `limen_window_management_v1`:
 
 - `limen_seat_v1.keyboard_locks(locks)` with the `keyboard_locks` bitfield (`caps_lock`, `num_lock`): which locks are on, by xkb's indicators of the seat's keyboard state; sent after `keyboard_layout` in the seat's first update and on change, a change alone starting an update.
+- `limen_key_binding_v1.set_switches(flags)` with the `switches` bitfield (`when_locked`, `not_inhibitable`): update state; a binding may trigger while the session is locked, within the compositor's rule that no binding takes a key the lock could need for a password (only chords with Ctrl, Alt or Super, or keys that type no character and are neither editing nor modifier keys; no input hold while locked), or past an active keyboard-shortcuts inhibitor; default 0, as before.
+- `limen_seat_v1.toggle_shortcuts_inhibitor()`: update state; releases the active shortcuts inhibitor of the surface with keyboard focus (or activates again one released this way), kept per surface across focus changes until toggled again; ignored while locked or without an inhibitor.
+- `limen_seat_v1.switch_toggled(kind, state)` with the `switch_kind` (`lid`, `tablet_mode`) and `switch_state` (`off`, `on`) enums: the lid and tablet-mode switches, once in the seat's first update for each switch a device has, then on every change; the compositor's own lid policy is unchanged.
 
-Like every revision before the first release it is incompatible with the fourth: the new event changes the seat's event opcodes after `keyboard_layout`, and a WM built on the fourth revision fails on an event it does not know. limen, metator and everything built on `limen-protocols` move to it together.
+It is incompatible with the fourth revision: a window manager and a compositor must be of the same revision. The new messages renumber the opcodes after them (the seat's requests after `get_gesture_binding`, its events after `keyboard_layout`), so either side built on the fourth revision fails on the other's messages. limen, metator and everything built on `limen-protocols` move to it together.
 
 ### Fourth revision (2026-12-01)
 
