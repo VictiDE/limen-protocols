@@ -2290,8 +2290,8 @@
         latter). At most 64 regions are taken; the rest are ignored.
 
         The pointer is in a region when its position (as pointer_position
-        reports it) lies inside it: x &lt;= px &lt; x + width, and likewise
-        for y. Where regions overlap, the first one counts. Once the update
+        reports it) lies inside it: at least x and less than x + width,
+        and likewise for y. Where regions overlap, the first one counts. Once the update
         that declares them is applied, the pointer counts as in none of the
         new regions until pointer_region says otherwise; if it is in one,
         that is reported before the next update_start, which it starts.
