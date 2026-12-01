@@ -496,11 +496,12 @@
 
         The serial is the one of the newest propose_size whose configure the
         window acknowledged (xdg_surface.ack_configure) after its previous
-        commit and before the commit that has this size: the proposal this
-        size answers, perhaps rounded or clamped by the window (a terminal's
-        cells, a minimum size it does not tell). It is 0 when the window
-        acknowledged no configure since its previous commit (a size of its
-        own choosing), and when the configures it acknowledged carried no
+        commit of a buffer and before the commit of the buffer that has this
+        size: the proposal this size answers, perhaps rounded or clamped by
+        the window (a terminal's cells, a minimum size it does not tell).
+        Commits without a new buffer in between do not count. It is 0 when
+        the window acknowledged no configure since its previous buffer (a
+        size of its own choosing), and when the configures it acknowledged carried no
         proposal of this window manager (the window's first configure before
         any propose_size, a proposal made by an earlier window manager). A
         proposal that changes nothing the window was last told sends no new
