@@ -575,7 +575,10 @@ mod window_management {
             seat.keyboard_locks(s_seat::KeyboardLocks::CapsLock | s_seat::KeyboardLocks::NumLock);
             seat.switch_toggled(s_seat::SwitchKind::Lid, s_seat::SwitchState::On);
             seat.switch_toggled(s_seat::SwitchKind::TabletMode, s_seat::SwitchState::Off);
-            seat.pointer_region(2, s_seat::PointerRegionBlock::Buttons | s_seat::PointerRegionBlock::Locked);
+            seat.pointer_region(
+                2,
+                s_seat::PointerRegionBlock::Buttons | s_seat::PointerRegionBlock::Locked,
+            );
             state.in_update = true;
             manager.update_start();
         }
