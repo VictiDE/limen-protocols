@@ -103,15 +103,17 @@ pub mod window_management {
 /// `limen_materials_v1`: compositor-drawn materials (glass) under surfaces.
 ///
 /// Interfaces: `limen_material_manager_v1` (the global),
-/// `limen_surface_materials_v1` and `limen_material_region_v1`.
+/// `limen_surface_materials_v1`, `limen_material_region_v1` and
+/// `limen_material_group_v1`.
 ///
 /// See `docs/materials.md` for the model in prose.
 pub mod materials {
     /// The version of `limen_material_manager_v1` (and of the other
     /// interfaces) these bindings speak. Version 2 (the sixth revision of
-    /// the protocols) adds `capabilities`; a client that binds version 1
-    /// works as before.
-    pub const VERSION: u32 = 2;
+    /// the protocols) adds `capabilities`; version 4 adds groups
+    /// (`limen_material_group_v1`), regions drawn as one piece of glass.
+    /// A client that binds a lower version works as before.
+    pub const VERSION: u32 = 4;
 
     limen_protocol!("xml/limen-materials-v1.xml");
 }

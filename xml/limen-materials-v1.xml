@@ -35,15 +35,23 @@
     client that wants to see the material leaves those pixels transparent or
     translucent.
 
+    From version 4, several regions of one surface can be joined into a
+    group (limen_material_group_v1): they are drawn as one piece of glass
+    whose outline is the smooth union of their rounded rectangles, with
+    concave fillets where they meet, one material, and one edge.
+
     Region state is double-buffered and applied on wl_surface.commit, like the
     surface's other state.
+
+    Version 3 is reserved for requests of another change; a compositor that
+    advertises version 4 has them.
 
     The key words "must", "must not", "required", "shall", "shall not",
     "should", "should not", "recommended", "may", and "optional" in this
     document are to be interpreted as described in IETF RFC 2119.
   </description>
 
-  <interface name="limen_material_manager_v1" version="2">
+  <interface name="limen_material_manager_v1" version="4">
     <description summary="material global">
       The global through which clients attach materials to their surfaces. Any
       client may bind it.
@@ -136,7 +144,7 @@
     </event>
   </interface>
 
-  <interface name="limen_surface_materials_v1" version="2">
+  <interface name="limen_surface_materials_v1" version="4">
     <description summary="the material regions of one surface">
       The list of material regions of one wl_surface, in drawing order: a
       region created later is drawn above the regions created before it.
@@ -179,9 +187,21 @@
       <arg name="id" type="new_id" interface="limen_material_region_v1"
         summary="the new region"/>
     </request>
+
+    <request name="get_group" since="4">
+      <description summary="make a group of regions drawn as one glass">
+        Create a group, to which regions of this surface are added with
+        limen_material_region_v1.set_group. Its members are drawn as one
+        piece of glass: see limen_material_group_v1. A new group has no
+        members and draws nothing. Creating it changes nothing that is
+        drawn; membership is the regions' double-buffered state.
+      </description>
+      <arg name="id" type="new_id" interface="limen_material_group_v1"
+        summary="the new group"/>
+    </request>
   </interface>
 
-  <interface name="limen_material_region_v1" version="2">
+  <interface name="limen_material_region_v1" version="4">
     <description summary="one region with one material">
       A rounded rectangle on a surface and the material drawn in it. Every
       request on this interface is double-buffered: it takes effect with the
@@ -207,6 +227,8 @@
         summary="a negative width, height or corner radius"/>
       <entry name="invalid_value" value="1"
         summary="a parameter outside its valid range"/>
+      <entry name="invalid_group" value="2" since="4"
+        summary="a group of another limen_surface_materials_v1 object"/>
     </enum>
 
     <request name="destroy" type="destructor">
@@ -327,6 +349,130 @@
       </description>
       <arg name="intensity" type="fixed" summary="rim light intensity from 0 to 1"/>
       <arg name="width" type="fixed" summary="rim width in logical pixels"/>
+    </request>
+
+    <request name="set_group" since="4">
+      <description summary="join a group, or leave it">
+        Make the region a member of the group, melting into the members
+        before it in drawing order with the given fillet; null leaves the
+        group, and the region is drawn on its own again. A region is in at
+        most one group: joining another leaves the first. The fillet is the
+        width k, in logical pixels, of the smooth union defined in
+        limen_material_group_v1; it is ignored for the group's first member
+        in drawing order. 0 is a plain union with sharp concave corners.
+
+        The group must have been made by the same
+        limen_surface_materials_v1 object as this region, or it is an
+        invalid_group protocol error: regions of different surfaces do not
+        melt. A negative fillet is an invalid_value protocol error; a fillet
+        above 64 is drawn as 64.
+      </description>
+      <arg name="group" type="object" interface="limen_material_group_v1"
+        allow-null="true" summary="the group to join, or null to leave it"/>
+      <arg name="fillet" type="fixed"
+        summary="width of the smooth union with the members before it, logical pixels"/>
+    </request>
+  </interface>
+
+  <interface name="limen_material_group_v1" version="4">
+    <description summary="regions of one surface drawn as one piece of glass">
+      A group joins regions of one surface into one piece of glass: the
+      members' rounded rectangles melt into one outline with concave
+      fillets where they meet, and the outline has one edge, one bevel
+      (refraction), one rim light and one material. A bar's island, a
+      short neck under it and a panel hanging from the neck, drawn as three
+      members, read as one drop of glass with no seam.
+
+      Members. Regions join with limen_material_region_v1.set_group. The
+      members are taken in drawing order (the order the regions were
+      created in). At most 8 members are drawn as the group: a ninth and
+      later member in drawing order is drawn as an ordinary region of its
+      own. A member without a shape, or with a width or height of 0, is
+      skipped.
+
+      The outline. Each member i, in drawing order, has the signed
+      distance d_i(p) of a point p to its rounded rectangle, in logical
+      pixels, negative inside (radii scaled to fit as in set_rounded_rect;
+      see "touching members" below). The group's distance is folded in
+      drawing order:
+
+        D_0 = d_0,
+        D_i = smin(D_(i-1), d_i, k_i),
+
+      where k_i is member i's fillet and, for k at least 0.5,
+
+        smin(a, b, k) = min(a, b) - h * h * k / 4,
+        h = max(k - |a - b|, 0) / k,
+
+      and smin(a, b, k) = min(a, b) for k below 0.5. The glass covers D
+      below 0; its edge is where D is 0, antialiased as a region's edge is.
+      Refraction, the rim light and the edge's direction follow D: the
+      direction is D's gradient, and the depth under the edge is -D.
+      Lengths are surface-local and scale with the surface, the fillet
+      included, as the rest of the region's geometry does.
+
+      What the fold gives: with every fillet 0 the outline is the plain
+      union of the members. Two members meeting at a right angle get a
+      concave fillet that leaves each side at k from the corner and
+      passes k/4 from the corner on the diagonal (a circular arc of radius
+      k passes it at 0.29 k): close to a circular fillet of radius k.
+      Members closer than k melt across the gap between them. Two sides
+      that run parallel and flush near each other bulge outwards by up to
+      k/4 where both are within k: square off such joins, or give that
+      member a fillet of 0.
+
+      Touching members. A member's side that lies on the opposite side of
+      another member (within 1/256 of a logical pixel) and does not reach
+      beyond that side's ends is joined: the member is taken to reach into
+      the other across that side, by half the other's depth, and its two
+      corners on that side are square. So members that only touch, such as
+      a neck hanging from the bottom of an island, melt without a seam: the
+      side they share is inside the glass and has no edge, bend or rim.
+      Where a joined side had rounded corners, the notches they left are
+      filled. Members that overlap need nothing of the kind.
+
+      Material. The group is drawn in the place of its first member in
+      drawing order, with that member's material: blur, refraction, frost,
+      tint, rim light, opacity, and every parameter of later versions. The
+      material parameters of the other members are kept but not used while
+      they are members. Regions that are not members keep their own places
+      in drawing order, so one created after the group's first member is
+      drawn above the whole group. The group
+      samples the backdrop once, as one region does; it does not see its
+      own members.
+
+      Limits. The refraction depth and width are limited to half the
+      smaller side of the group's largest member (the one with the largest
+      smaller side), instead of the region's own. A rim width beyond that
+      lights the whole group.
+
+      Clipping, transforms, opacity and high contrast apply to the group as
+      to one region.
+
+      Input. Materials never change where a surface takes input: that is
+      its input region, whatever its glass looks like.
+
+      Only regions of one surface can be members: the glass of another
+      surface is drawn at another place in the stacking order, from what is
+      behind that surface. A shell that wants a panel to melt into its bar
+      draws both on one surface, for example a bar surface as tall as its
+      panels whose input region lets clicks through where nothing is
+      shown.
+
+      Without version 4 there are no groups: a client that bound a lower
+      version draws the pieces as separate regions (each with its own edge
+      and rim, so the joins show) or in a way of its own.
+
+      If the materials object that made the group is destroyed, the group
+      becomes inert.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="dissolve the group">
+        Destroy the group. Its members leave it with the next
+        wl_surface.commit and are drawn as ordinary regions again, each with
+        its own material.
+      </description>
     </request>
   </interface>
 </protocol>

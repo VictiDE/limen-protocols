@@ -76,9 +76,11 @@ mod materials {
     use wayland_server::Resource;
     use wayland_server::protocol::{wl_compositor as s_wl_compositor, wl_surface as s_wl_surface};
 
+    use client::limen_material_group_v1::LimenMaterialGroupV1;
     use client::limen_material_manager_v1::{self as c_manager, LimenMaterialManagerV1};
     use client::limen_material_region_v1::LimenMaterialRegionV1;
     use client::limen_surface_materials_v1::LimenSurfaceMaterialsV1;
+    use server::limen_material_group_v1 as s_group;
     use server::limen_material_manager_v1 as s_manager;
     use server::limen_material_region_v1 as s_region;
     use server::limen_surface_materials_v1 as s_materials;
@@ -94,6 +96,9 @@ mod materials {
         frost: f64,
         tint: (u32, u32, u32, u32, f64),
         rim_light: (f64, f64),
+        /// The group's number (in the order the groups were made) and the
+        /// fillet (version 4).
+        group: Option<(u32, f64)>,
     }
 
     /// Double-buffered like a compositor would: requests go to `pending`,
@@ -103,6 +108,7 @@ mod materials {
         pending: Option<Region>,
         committed: Vec<Region>,
         commits: u32,
+        groups: u32,
     }
 
     impl wayland_server::GlobalDispatch<s_wl_compositor::WlCompositor, ()> for Server {
@@ -200,12 +206,37 @@ mod materials {
             _: &wayland_server::DisplayHandle,
             init: &mut wayland_server::DataInit<'_, Self>,
         ) {
-            if let s_materials::Request::GetRegion { id } = request {
-                init.init(id, ());
-                state.pending = Some(Region {
-                    opacity: 1.0,
-                    ..Region::default()
-                });
+            match request {
+                s_materials::Request::GetRegion { id } => {
+                    init.init(id, ());
+                    state.pending = Some(Region {
+                        opacity: 1.0,
+                        ..Region::default()
+                    });
+                }
+                s_materials::Request::GetGroup { id } => {
+                    init.init(id, state.groups);
+                    state.groups += 1;
+                }
+                s_materials::Request::Destroy => {}
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    impl wayland_server::Dispatch<s_group::LimenMaterialGroupV1, u32> for Server {
+        fn request(
+            _: &mut Self,
+            _: &wayland_server::Client,
+            _: &s_group::LimenMaterialGroupV1,
+            request: s_group::Request,
+            _: &u32,
+            _: &wayland_server::DisplayHandle,
+            _: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            match request {
+                s_group::Request::Destroy => {}
+                _ => unreachable!(),
             }
         }
     }
@@ -254,6 +285,9 @@ mod materials {
                     region.tint = (red, green, blue, alpha, amount);
                 }
                 s_region::Request::SetRimLight { intensity, width } => region.rim_light = (intensity, width),
+                s_region::Request::SetGroup { group, fillet } => {
+                    region.group = group.map(|g| (*g.data::<u32>().unwrap(), fillet));
+                }
                 s_region::Request::Destroy => {}
                 _ => unreachable!(),
             }
@@ -310,6 +344,7 @@ mod materials {
     wayland_client::delegate_noop!(Client: ignore wl_surface::WlSurface);
     wayland_client::delegate_noop!(Client: LimenSurfaceMaterialsV1);
     wayland_client::delegate_noop!(Client: LimenMaterialRegionV1);
+    wayland_client::delegate_noop!(Client: LimenMaterialGroupV1);
 
     #[test]
     fn one_region_reaches_the_server() {
@@ -361,8 +396,52 @@ mod materials {
                 frost: 0.25,
                 tint: (0x1000_0000, 0x2000_0000, 0x3000_0000, 0xffff_ffff, 0.5),
                 rim_light: (0.75, 1.5),
+                group: None,
             }]
         );
+    }
+
+    /// Version 4: a group made by the surface's materials object, and a
+    /// region joining it with its fillet.
+    #[test]
+    fn a_group_reaches_the_server() {
+        let (client_socket, server_socket) = UnixStream::pair().unwrap();
+        let server = TestServer::start(
+            Server::default(),
+            |handle| {
+                handle.create_global::<Server, s_wl_compositor::WlCompositor, ()>(6, ());
+                handle.create_global::<Server, s_manager::LimenMaterialManagerV1, ()>(
+                    limen_protocols::materials::VERSION,
+                    (),
+                );
+            },
+            vec![server_socket],
+        );
+
+        let conn = Connection::from_socket(client_socket).unwrap();
+        let (globals, mut queue) = wayland_client::globals::registry_queue_init::<Client>(&conn).unwrap();
+        let qh = queue.handle();
+        let mut client = Client::default();
+
+        let compositor: wl_compositor::WlCompositor = globals.bind(&qh, 1..=6, ()).unwrap();
+        let manager: LimenMaterialManagerV1 = globals.bind(&qh, 1..=4, ()).unwrap();
+        assert_eq!(manager.version(), 4);
+        let surface = compositor.create_surface(&qh, ());
+        let materials = manager.get_surface_materials(&surface, &qh, ());
+        let _unused = materials.get_group(&qh, ());
+        let group = materials.get_group(&qh, ());
+        let region = materials.get_region(&qh, ());
+        region.set_rounded_rect(0.0, 30.0, 40.0, 8.5, 0.0, 0.0, 0.0, 0.0);
+        region.set_group(Some(&group), 10.25);
+        surface.commit();
+        queue.roundtrip(&mut client).unwrap();
+        assert_eq!(client.capabilities, [c_manager::Capabilities::NestedPopups]);
+
+        let server = server.finish();
+        assert_eq!(server.groups, 2);
+        assert_eq!(server.committed.len(), 1);
+        assert_eq!(server.committed[0].group, Some((1, 10.25)));
+        assert_eq!(server.committed[0].rect, (0.0, 30.0, 40.0, 8.5));
     }
 
     /// A client of the first version (before the sixth revision), or one of

@@ -91,6 +91,17 @@ From the sixth revision on, the interfaces of `limen_window_management_v1` carry
 
 Revisions of the protocols before the first release. Each is incompatible with the one before, at version 1; the applications pin a revision. A new request, event or enum goes next to the messages it belongs with, not at the end of its interface, so the opcodes after it change; that is fine only because no revision promises compatibility with the one before.
 
+### Materials version 4: groups
+
+From the shell's look: a bar island, a neck and a panel hanging from it drawn as one pane of glass. Compatible; `limen_window_management_v1` is unchanged.
+
+`limen_materials_v1`:
+
+- Version 4 (`materials::VERSION`). Version 3 is reserved for the backdrop requests made at the same time; a compositor at 4 has both.
+- `limen_surface_materials_v1.get_group` and `limen_material_group_v1` (`destroy`): regions of one surface drawn as one piece of glass.
+- `limen_material_region_v1.set_group(group, fillet)` and the `invalid_group` error: joining a group (or leaving it with null), melting into the members before it with a smooth union of width `fillet`; a group of another materials object is the error.
+- The outline is the smooth union `smin(a, b, k) = min(a, b) − h²k/4`, `h = max(k − |a − b|, 0)/k`, folded over the members in drawing order; touching sides are joined without a seam; the first member's material is the group's; at most 8 members, fillets up to 64, refraction limited by the largest member; same surface only (`materials.md`, "Groups").
+
 ### Sixth revision
 
 From metator's needs (its `docs/architecture.md`: "Settling", the place where it had to guess which proposal a commit answers, and the fractional-scale layout of the niri study), and scaena's (its `victi/runtime.md`, "Submenus": nested popups of a panel's menu kept off because no compositor said it takes them).
