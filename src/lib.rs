@@ -110,9 +110,11 @@ pub mod window_management {
 pub mod materials {
     /// The version of `limen_material_manager_v1` (and of the other
     /// interfaces) these bindings speak. Version 2 (the sixth revision of
-    /// the protocols) adds `capabilities`; version 4 adds groups
-    /// (`limen_material_group_v1`), regions drawn as one piece of glass.
-    /// A client that binds a lower version works as before.
+    /// the protocols) adds `capabilities`; version 3 adds the backdrop's
+    /// tone on a region (`set_saturation`, `set_luminance_range`); version 4
+    /// adds groups (`limen_material_group_v1`), regions drawn as one piece
+    /// of glass. Each version only adds, so a client that binds a lower one
+    /// works as before.
     pub const VERSION: u32 = 4;
 
     limen_protocol!("xml/limen-materials-v1.xml");

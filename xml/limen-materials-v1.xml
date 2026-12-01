@@ -43,8 +43,8 @@
     Region state is double-buffered and applied on wl_surface.commit, like the
     surface's other state.
 
-    Version 3 is reserved for requests of another change; a compositor that
-    advertises version 4 has them.
+    Version 3 adds the backdrop's tone (set_saturation,
+    set_luminance_range); version 4 adds groups. Each version only adds.
 
     The key words "must", "must not", "required", "shall", "shall not",
     "should", "should not", "recommended", "may", and "optional" in this
@@ -182,7 +182,9 @@
         effect with the next wl_surface.commit. A new region has an empty shape
         and draws nothing until set_rounded_rect is made. Its material starts
         at zero (no blur, no refraction, no frost, no tint and no rim light)
-        and its opacity at 1.
+        and its opacity at 1; from version 3, its backdrop tone starts as
+        the backdrop is (saturation 1, vibrance 0, luminance floor 0 and
+        ceiling 1).
       </description>
       <arg name="id" type="new_id" interface="limen_material_region_v1"
         summary="the new region"/>
@@ -217,6 +219,12 @@
       Colour space. The compositor decodes colours to linear light and does
       all mixing in linear light: blur, the tint mix and the rim light are
       computed on linear values, then the result is encoded for the output.
+
+      Order. For each pixel the compositor takes the backdrop, blurred, bent
+      by the refraction and frosted; then (version 3) changes its tone, its
+      saturation (set_saturation) and then its luminance range
+      (set_luminance_range); then mixes the tint over it and adds the rim
+      light.
 
       Values outside the stated limits of a parameter are clamped to them;
       only values outside the valid range of a request are protocol errors.
@@ -351,6 +359,97 @@
       <arg name="width" type="fixed" summary="rim width in logical pixels"/>
     </request>
 
+    <!-- Version 3: the backdrop's tone. -->
+
+    <request name="set_saturation" since="3">
+      <description summary="set the saturation and vibrance of the backdrop">
+        Change the saturation of the backdrop seen through the glass: after
+        the blur, the refraction and the frost, before the luminance range,
+        the tint and the rim light.
+
+        For each pixel, with its colour c = (R, G, B) in linear light, its
+        relative luminance Y = 0.2126 R + 0.7152 G + 0.0722 B (that of sRGB
+        and of WCAG's contrast ratio), and its chroma
+        C = E(max(R, G, B)) − E(min(R, G, B)), where E is the sRGB encoding
+        function applied to the value clamped to 0..1 (C is 0 for a grey, 1
+        for a fully saturated primary or secondary colour):
+
+          factor = saturation × (1 + vibrance × (1 − C))
+          c' = max(Y + (c − Y) × factor, 0), for each channel
+
+        so the luminance is kept (wherever no channel is cut at 0).
+        Saturation 0 turns the backdrop grey, each pixel the grey of its own
+        luminance; 1 leaves it unchanged; 2 takes every colour twice as far
+        from its grey. Vibrance raises the saturation of muted colours more
+        than that of saturated ones, which brings a backdrop to life without
+        turning colours that are already strong garish. Saturation 1 with
+        vibrance 0, the default, leaves the backdrop exactly as it is.
+
+        A negative saturation, or a vibrance outside 0 to 1, is an
+        invalid_value protocol error. Saturation is limited to 2: a larger
+        value is drawn as 2.
+      </description>
+      <arg name="saturation" type="fixed" summary="saturation factor, 1 for unchanged, 0 to 2"/>
+      <arg name="vibrance" type="fixed" summary="extra saturation of muted colours, 0 to 1"/>
+    </request>
+
+    <request name="set_luminance_range" since="3">
+      <description summary="keep the backdrop's luminance between a floor and a ceiling">
+        Bring the luminance of the backdrop seen through the glass between
+        a floor and a ceiling, smoothly, so that what the client draws on
+        the glass keeps its contrast over any backdrop: light text over a
+        white window under a ceiling, dark text over a black one over a
+        floor. It applies per pixel to the backdrop as blurred, bent,
+        frosted and saturated (set_saturation), not to an average over the
+        region, so the limit holds under every glyph, also where a small
+        bright window lies behind a mostly dark glass. The tint and the rim
+        light come after it and may take the result past either limit.
+
+        Both limits are grey levels, given as the protocol's colours are:
+        sRGB-encoded, each a 32-bit value where 0 is black and 0xffffffff
+        white. Their luminance is D(level), D the sRGB decoding function:
+        the relative luminance Y of set_saturation, which is also that of
+        WCAG's contrast ratio. So text of luminance L drawn opaque on a glass
+        without tint reads at a contrast of at least
+        (L + 0.05) / (D(ceiling) + 0.05) over any backdrop; for white text
+        at 4.5:1, a ceiling whose luminance is 0.183, which is the grey
+        level 0.465 (0x77054d63).
+
+        The curve works on the backdrop's lightness l = E(min(Y, 1)), E the
+        sRGB encoding function, in which the limits are given, so that its
+        knee is soft where the eye sees it as soft. With c the ceiling and
+        f the floor, at most c, as fractions from 0 to 1:
+
+          below the ceiling: l1 = l / (1 + k × l³)^(1/3), k = 1 / c³ − 1
+          above the floor:   l2 = (f³ + l1³ × (1 − f³ / c³))^(1/3)
+
+        and the new luminance is Y' = D(l2). The first takes white, and
+        anything brighter, to exactly the ceiling, leaves dark colours
+        almost as they are and never brightens; the second takes black to
+        exactly the floor, leaves what is well above it almost as it is and
+        never darkens. Neither leaves the range from floor to ceiling, and
+        each pixel keeps its order of brightness against the others. A
+        pixel made darker keeps its colour, c' = c × Y' / Y; a pixel lifted
+        gets white light added, as a veil does:
+        c' = c + (1 − c) × (Y' − Y) / (1 − Y).
+
+        A ceiling of white is no ceiling and a floor of black no floor; the
+        default, black and white, leaves the backdrop exactly as it is. A
+        ceiling of black makes the backdrop black. A floor above the
+        ceiling is drawn as the ceiling. The result changes continuously
+        with both limits, so a client can animate them by sending new ones
+        with the commits of its frames.
+
+        The compositor may approximate the curve within one step of the
+        output's encoding, but keeps the limits, within that step and its
+        dither.
+      </description>
+      <arg name="floor" type="uint" summary="darkest grey level, 32-bit, sRGB-encoded"/>
+      <arg name="ceiling" type="uint" summary="brightest grey level, 32-bit, sRGB-encoded"/>
+    </request>
+
+    <!-- Version 4: groups. -->
+
     <request name="set_group" since="4">
       <description summary="join a group, or leave it">
         Make the region a member of the group, melting into the members
@@ -437,7 +536,9 @@
 
       Material. The group is drawn in the place of its first member in
       drawing order, with that member's material: blur, refraction, frost,
-      tint, rim light, opacity, and every parameter of later versions. The
+      tint, rim light, opacity, the backdrop's tone of version 3
+      (set_saturation, set_luminance_range), and every parameter of later
+      versions. The
       material parameters of the other members are kept but not used while
       they are members. Regions that are not members keep their own places
       in drawing order, so one created after the group's first member is

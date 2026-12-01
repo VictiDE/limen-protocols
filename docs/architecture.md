@@ -73,7 +73,7 @@ Between `limen` and any client that wants glass under its surface.
 
 - `limen_material_manager_v1`: the global; tells clients whether high-contrast mode is on, and the colour regions are filled with then; from version 2, the compositor's optional features (`capabilities`, the same bits as the window manager's), which is how any client learns them.
 - `limen_surface_materials_v1`: one per surface, holding a list of regions.
-- `limen_material_region_v1`: one region, a rounded rectangle (fractional, `wl_fixed`) with an opacity, blur, refraction, frost, tint (colour and amount) and rim light. Double-buffered, applied on the surface's commit.
+- `limen_material_region_v1`: one region, a rounded rectangle (fractional, `wl_fixed`) with an opacity, blur, refraction, frost, tint (colour and amount) and rim light; from version 3, the backdrop's saturation and vibrance and its luminance range (a ceiling and a floor). Double-buffered, applied on the surface's commit.
 
 Regions are objects rather than one "set the list" request, so parameters can be added later as new requests without changing the existing ones. High contrast is the compositor's switch, not a parameter; the protocol only reports it.
 
@@ -97,10 +97,18 @@ From the shell's look: a bar island, a neck and a panel hanging from it drawn as
 
 `limen_materials_v1`:
 
-- Version 4 (`materials::VERSION`). Version 3 is reserved for the backdrop requests made at the same time; a compositor at 4 has both.
+- Version 4 (`materials::VERSION`), on top of version 3: a compositor at 4 has the backdrop's tone too. The new requests go at the end of their interfaces (no opcode moves).
 - `limen_surface_materials_v1.get_group` and `limen_material_group_v1` (`destroy`): regions of one surface drawn as one piece of glass.
 - `limen_material_region_v1.set_group(group, fillet)` and the `invalid_group` error: joining a group (or leaving it with null), melting into the members before it with a smooth union of width `fillet`; a group of another materials object is the error.
-- The outline is the smooth union `smin(a, b, k) = min(a, b) − h²k/4`, `h = max(k − |a − b|, 0)/k`, folded over the members in drawing order; touching sides are joined without a seam; the first member's material is the group's; at most 8 members, fillets up to 64, refraction limited by the largest member; same surface only (`materials.md`, "Groups").
+- The outline is the smooth union `smin(a, b, k) = min(a, b) − h²k/4`, `h = max(k − |a − b|, 0)/k`, folded over the members in drawing order; touching sides are joined without a seam; the first member's material is the group's, its version-3 tone included; at most 8 members, fillets up to 64, refraction limited by the largest member; same surface only (`materials.md`, "Groups").
+
+### `limen_materials_v1` version 3
+
+From the shell's look, which follows an earlier glass design for niri: legibility from dimming under the content rather than from a heavy tint, and a livelier backdrop. Compatible, materials only; the window-management revision stays the sixth.
+
+- `limen_material_region_v1.set_saturation(saturation, vibrance)` (`since="3"`): the backdrop's saturation around its own luminance in linear light (0 to 2, clamped at 2) and vibrance (0 to 1), which lifts muted colours more.
+- `limen_material_region_v1.set_luminance_range(floor, ceiling)` (`since="3"`): two grey levels, sRGB-encoded 32-bit values like the colours; the backdrop's luminance brought between theirs per pixel, with a soft knee on the sRGB lightness, white to exactly the ceiling and black to exactly the floor; before the tint and the rim light.
+- Both go at the end of the interface (no opcode moves); defaults leave the backdrop as it is. A client knows the compositor draws them from the version it bound (3); no capability bit.
 
 ### Sixth revision
 

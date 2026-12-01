@@ -96,6 +96,10 @@ mod materials {
         frost: f64,
         tint: (u32, u32, u32, u32, f64),
         rim_light: (f64, f64),
+        /// Saturation and vibrance (version 3).
+        saturation: (f64, f64),
+        /// Luminance floor and ceiling, sRGB-encoded grey levels (version 3).
+        luminance_range: (u32, u32),
         /// The group's number (in the order the groups were made) and the
         /// fillet (version 4).
         group: Option<(u32, f64)>,
@@ -288,6 +292,12 @@ mod materials {
                 s_region::Request::SetGroup { group, fillet } => {
                     region.group = group.map(|g| (*g.data::<u32>().unwrap(), fillet));
                 }
+                s_region::Request::SetSaturation { saturation, vibrance } => {
+                    region.saturation = (saturation, vibrance);
+                }
+                s_region::Request::SetLuminanceRange { floor, ceiling } => {
+                    region.luminance_range = (floor, ceiling);
+                }
                 s_region::Request::Destroy => {}
                 _ => unreachable!(),
             }
@@ -353,7 +363,7 @@ mod materials {
             Server::default(),
             |handle| {
                 handle.create_global::<Server, s_wl_compositor::WlCompositor, ()>(6, ());
-                handle.create_global::<Server, s_manager::LimenMaterialManagerV1, ()>(2, ());
+                handle.create_global::<Server, s_manager::LimenMaterialManagerV1, ()>(3, ());
             },
             vec![server_socket],
         );
@@ -364,8 +374,8 @@ mod materials {
         let mut client = Client::default();
 
         let compositor: wl_compositor::WlCompositor = globals.bind(&qh, 1..=6, ()).unwrap();
-        let manager: LimenMaterialManagerV1 = globals.bind(&qh, 1..=2, ()).unwrap();
-        assert_eq!(manager.version(), 2);
+        let manager: LimenMaterialManagerV1 = globals.bind(&qh, 1..=3, ()).unwrap();
+        assert_eq!(manager.version(), 3);
         let surface = compositor.create_surface(&qh, ());
         let materials = manager.get_surface_materials(&surface, &qh, ());
         let region = materials.get_region(&qh, ());
@@ -376,6 +386,8 @@ mod materials {
         region.set_frost(0.25);
         region.set_tint(0x1000_0000, 0x2000_0000, 0x3000_0000, 0xffff_ffff, 0.5);
         region.set_rim_light(0.75, 1.5);
+        region.set_saturation(1.25, 0.5);
+        region.set_luminance_range(0x1000_0000, 0x7705_4d63);
         surface.commit();
         queue.roundtrip(&mut client).unwrap();
 
@@ -396,6 +408,8 @@ mod materials {
                 frost: 0.25,
                 tint: (0x1000_0000, 0x2000_0000, 0x3000_0000, 0xffff_ffff, 0.5),
                 rim_light: (0.75, 1.5),
+                saturation: (1.25, 0.5),
+                luminance_range: (0x1000_0000, 0x7705_4d63),
                 group: None,
             }]
         );
