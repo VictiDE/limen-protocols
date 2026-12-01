@@ -423,13 +423,17 @@
 
       Touching members. A member's side that lies on the opposite side of
       another member (within 1/256 of a logical pixel) and does not reach
-      beyond that side's ends is joined: the member is taken to reach into
-      the other across that side, by half the other's depth, and its two
-      corners on that side are square. So members that only touch, such as
-      a neck hanging from the bottom of an island, melt without a seam: the
-      side they share is inside the glass and has no edge, bend or rim.
-      Where a joined side had rounded corners, the notches they left are
-      filled. Members that overlap need nothing of the kind.
+      beyond that side's ends is joined: the member is taken to reach on
+      into the other across that side, and its two corners on that side
+      are square. So members that only touch, such as a neck hanging from
+      the bottom of an island, melt without a seam: the side they share is
+      inside the glass and has no edge, bend or rim. Where a joined side had
+      rounded corners, the notches they left are filled. Joining is a step:
+      a side that moves off the other, by more than 1/256 px, is not joined
+      any more, so animate the pieces so that a joined side stays on its
+      neighbour (a neck growing out of an island keeps its top on the
+      island's bottom), or let them overlap. Members that overlap need
+      nothing of the kind.
 
       Material. The group is drawn in the place of its first member in
       drawing order, with that member's material: blur, refraction, frost,

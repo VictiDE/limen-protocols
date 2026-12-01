@@ -86,7 +86,7 @@ Why this function: it is closed-form and cheap, so a client can evaluate the sam
 
 ### Touching members
 
-A member's side that lies on the opposite side of another member (within 1/256 px) and does not reach past that side's ends is **joined**: the member is taken to reach into the other across it, by half the other's depth, and its two corners on that side count as square. So pieces that only touch, a neck hanging from the bottom of an island, melt with no seam: the shared side is inside the glass and gets no edge, bend or rim. Rounded corners on a joined side leave no notches. Members that overlap need none of this.
+A member's side that lies on the opposite side of another member (within 1/256 px) and does not reach past that side's ends is **joined**: the member is taken to reach on into the other across it, and its two corners on that side count as square. So pieces that only touch, a neck hanging from the bottom of an island, melt with no seam: the shared side is inside the glass and gets no edge, bend or rim. Rounded corners on a joined side leave no notches. Joining is a step: a side that moves off its neighbour by more than 1/256 px is no longer joined, so an animation keeps joined sides on each other (a neck growing out of an island keeps its top on the island's bottom), or lets the pieces overlap. Members that overlap need none of this.
 
 ### Material, order and limits
 
