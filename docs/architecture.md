@@ -45,13 +45,13 @@ Between `limen` and the one window manager. Started from `river-window-managemen
 
 | Object | Holds |
 |---|---|
-| `limen_window_manager_v1` | the global; one client may bind it (`already_bound` error otherwise); the update sequence |
+| `limen_window_manager_v1` | the global, at the version of the revision (`revision` error for any other); one client may bind it (`already_bound` error otherwise); the compositor's optional features (`capabilities`); the update sequence |
 | `limen_window_v1` | a toplevel: app id, title, the client's pid, parent, size hints, content size, decoration hint, and for a WM that took over, what is kept of its node; the client's wishes (move, resize, maximize, fullscreen, minimize) arrive as events; the WM closes it, proposes a size, tells it its states |
 | `limen_node_v1` | what is placed: targets for position, size, scale, opacity and a rounded clip; stacking; show and hide; motion parameters; the direct-positioning mode; or a group, whose position moves its members |
 | `limen_decoration_v1` | a WM surface attached to a window, moving with it and resized in sync with it |
 | `limen_shell_surface_v1` | a WM surface placed on its own through a node (overview backdrop, switcher) |
 | `limen_view_v1` | a window's content shown a second time through a node of its own (switcher thumbnails) |
-| `limen_output_v1` | an output: connector name and monitor identity, geometry, scale, usable area, whether it is the primary one |
+| `limen_output_v1` | an output: connector name and monitor identity, geometry, scale (exact, in 120ths), usable area, whether it is the primary one |
 | `limen_layer_v1` | a layer-shell surface: what it is, where limen put it; the WM can override its position and hide it |
 | `limen_seat_v1` | focus, key, pointer and gesture bindings, pointer operations for drags, keyboard layouts, Caps Lock and Num Lock, the shortcuts-inhibitor toggle, lid and tablet-mode switches |
 | `limen_key_binding_v1` | one key binding: enable, disable, switches (while locked, past a shortcuts inhibitor), pressed, released |
@@ -71,7 +71,7 @@ Differences from the first sketch of this page: the direct-positioning mode live
 
 Between `limen` and any client that wants glass under its surface.
 
-- `limen_material_manager_v1`: the global; tells clients whether high-contrast mode is on, and the colour regions are filled with then.
+- `limen_material_manager_v1`: the global; tells clients whether high-contrast mode is on, and the colour regions are filled with then; from version 2, the compositor's optional features (`capabilities`, the same bits as the window manager's), which is how any client learns them.
 - `limen_surface_materials_v1`: one per surface, holding a list of regions.
 - `limen_material_region_v1`: one region, a rounded rectangle (fractional, `wl_fixed`) with an opacity, blur, refraction, frost, tint (colour and amount) and rim light. Double-buffered, applied on the surface's commit.
 
@@ -85,9 +85,30 @@ Between `limen` and `victi-portal`. Lists what can be captured (outputs, windows
 
 Until the first VictiDE release the protocols may change in incompatible ways, and the other repositories pin an exact revision of this one. After that release, the usual Wayland rule holds: a `v1` interface only grows, and a breaking change means `v2`.
 
+From the sixth revision on, the interfaces of `limen_window_management_v1` carry the revision as their version (`window_management::REVISION`), so a compositor and a window manager of different revisions tell each other apart before anything else is said: the window manager sees the global's version in the registry and does not bind a lower one; the compositor refuses a bind at any version but its own with the `revision` error. The revisions before the sixth all had version 1, so either side of the sixth recognises them as "earlier". `limen_materials_v1` is compatible across revisions and grows the usual way (`since="2"`, `materials::VERSION`).
+
 ## Changelog
 
 Revisions of the protocols before the first release. Each is incompatible with the one before, at version 1; the applications pin a revision. A new request, event or enum goes next to the messages it belongs with, not at the end of its interface, so the opcodes after it change; that is fine only because no revision promises compatibility with the one before.
+
+### Sixth revision
+
+From metator's needs (its `docs/architecture.md`: "Settling", the place where it had to guess which proposal a commit answers, and the fractional-scale layout of the niri study), and scaena's (its `victi/runtime.md`, "Submenus": nested popups of a panel's menu kept off because no compositor said it takes them).
+
+`limen_window_management_v1`:
+
+- Every interface is at version 6, the revision. `limen_window_manager_v1.error.revision`: the global bound at another version than the compositor's revision (a window manager of an earlier revision binds version 1); the message names both. A window manager of this revision does not bind a global advertised below 6 and says that the compositor is older.
+- `limen_window_manager_v1.capabilities(capabilities)` with the `capabilities` bitfield (`nested_popups`): the compositor's optional features, the first event after the bind.
+- `limen_window_v1.propose_size(width, height, serial)` and `dimensions(width, height, serial)`: a serial of the window manager's choosing, reported back with the size that answers the proposal (the newest one whose configure the window acknowledged before that commit; 0 for a size of its own). `dimensions` is also sent when a commit answers a newer proposal with the size the window already had (not held).
+- `limen_output_v1.scale(scale)` is a `uint` in 120ths (it was `fixed`, whose 1/256 steps do not hold 1.1 or 4/3); the compositor keeps output scales multiples of 1/120, so this is the scale it draws at, and integer logical coordinates on multiples of `120 / gcd(scale, 120)` from the output's position are whole physical pixels.
+
+`limen_materials_v1`, compatible:
+
+- Version 2: `limen_material_manager_v1.capabilities(capabilities)` (`since="2"`), the same bits as the window manager's, sent at bind before `contrast`, so that ordinary clients (scaena's panels and their menus) learn them; a client or compositor of version 1 has none.
+
+It is incompatible with the fifth revision for the window manager: a window manager and a compositor must be of the same revision, and now they find out at bind with a message rather than by a broken message later. limen, metator and everything built on `limen-protocols` move to it together; materials clients of either version keep working with either compositor.
+
+Not in it: "conditional selection" (no description of it was found in the repositories; the nearest is victi-shell's wish for a clipboard selection set "only if still empty", which would belong to a data-control extension rather than to window management).
 
 ### Fifth revision
 

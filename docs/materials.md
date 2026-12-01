@@ -8,9 +8,13 @@ Why the compositor draws it: only the compositor knows what is behind a surface 
 
 | Interface | Requests | Events |
 |---|---|---|
-| `limen_material_manager_v1` (global) | `destroy`, `get_surface_materials` | `contrast` |
+| `limen_material_manager_v1` (global) | `destroy`, `get_surface_materials` | `capabilities` (version 2), `contrast` |
 | `limen_surface_materials_v1` (one per wl_surface) | `destroy`, `get_region` | — |
 | `limen_material_region_v1` (one per region) | `destroy`, `set_rounded_rect`, `set_opacity`, `set_blur`, `set_refraction`, `set_frost`, `set_tint`, `set_rim_light` | — |
+
+### Versions and capabilities
+
+Version 2 (the sixth revision of the protocols) adds `capabilities(bits)`, sent once right after a bind at version 2, before `contrast`: the compositor's optional features, with the same bits as `limen_window_manager_v1.capabilities`. It is here because this is the global every client of limen binds anyway (the window-management global is only the window manager's). `nested_popups`: an `xdg_popup` may be the parent of another whatever the root of the chain, a layer surface included, so a panel's menu can open its submenu as a nested popup with a nested grab; scaena does that by default when it hears the bit. A client binds `1..=2`; with a compositor of version 1, or bound at 1, it hears no capabilities and assumes none. Everything else is unchanged, so version-1 clients and compositors keep working with version-2 ones.
 
 ## Model
 

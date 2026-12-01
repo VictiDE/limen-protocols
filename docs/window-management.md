@@ -21,7 +21,7 @@ The protocol between `limen` and the one window manager (`metator`). The XML in 
 
 ### Requests and events
 
-- **limen_window_manager_v1**: requests `stop`, `destroy`, `update_finish`, `update_dirty`, `get_shell_surface`, `get_group`, `exit_session`; events `finished`, `update_start`, `window`, `output`, `seat`, `layer`, `session_locked`, `session_unlocked`, `bell`.
+- **limen_window_manager_v1**: requests `stop`, `destroy`, `update_finish`, `update_dirty`, `get_shell_surface`, `get_group`, `exit_session`; events `capabilities`, `finished`, `update_start`, `window`, `output`, `seat`, `layer`, `session_locked`, `session_unlocked`, `bell`.
 - **limen_window_v1**: requests `destroy`, `set_decoration_mode`, `close`, `propose_size`, `set_states`, `get_node`, `get_decoration`, `get_view`, `set_tag`; events `closed`, `identifier`, `pid`, `app_id`, `title`, `parent`, `size_hints`, `dimensions`, `decoration_hint`, `current_node`, `current_clip`, `tag`, `activation_requested`, `urgent`, `modal`, `icon`, `icon_image`, `move_requested`, `resize_requested`, `maximize_requested`, `unmaximize_requested`, `fullscreen_requested`, `exit_fullscreen_requested`, `minimize_requested`.
 - **limen_node_v1**: requests `destroy`, `set_position`, `set_size`, `set_scale`, `set_opacity`, `set_clip`, `show`, `hide`, `place_top`, `place_bottom`, `place_above`, `place_below`, `set_group`, `set_output`, `set_motion_spring`, `set_motion_timed`, `set_motion_instant`, `begin_direct`, `set_direct_position`, `end_direct`; event `direct_started`.
 - **limen_decoration_v1**: requests `destroy`, `set_offset`, `get_popup`, `sync_next_commit`.
@@ -33,6 +33,20 @@ The protocol between `limen` and the one window manager (`metator`). The XML in 
 - **limen_key_binding_v1**: requests `destroy`, `enable`, `disable`, `set_switches`; events `pressed`, `released`.
 - **limen_pointer_binding_v1**: requests `destroy`, `enable`, `disable`; events `pressed`, `released`.
 - **limen_gesture_binding_v1**: requests `destroy`, `enable`, `disable`; events `begin`, `update`, `end`.
+
+## Revisions and capabilities
+
+Every interface of the protocol has the version of its revision (6 for the sixth; the five before all had version 1). Both sides must speak the same revision, and they find out at bind, before any other message:
+
+| Compositor | Window manager | What happens |
+|---|---|---|
+| revision 6 | revision 6 | the WM binds version 6; `capabilities`, then the first update |
+| revision 6 | revision 5 or earlier | the WM binds version 1; limen posts `revision` ("limen speaks revision 6 … the window manager bound version 1 …"), logs it and sends nothing else; the WM's connection ends with that message |
+| revision 5 or earlier | revision 6 | the registry advertises version 1; the WM does not bind and exits saying that the compositor is older (binding at 6 would be a `wl_registry` error without that explanation) |
+
+limen and metator come in one release and are upgraded together; the check is for the moment a running session has one old and one new binary (a window manager restarted after the upgrade under the compositor that was already running).
+
+`capabilities(bits)` is the first event after the bind: features a compositor of this revision may or may not have, so a window manager (and, through `limen_material_manager_v1.capabilities`, any client) can use them without risking a protocol error. Unknown bits are ignored. `nested_popups`: an `xdg_popup` may be the parent of another whatever the root of the chain (a toplevel, a layer surface, a decoration or shell surface of the WM), nested grabs included; limen has it.
 
 ## The update sequence
 
@@ -103,10 +117,20 @@ The WM should think of a node's box as "where it should end up", and of motion a
 
 A window has two sizes the WM can influence:
 
-- `limen_window_v1.propose_size` tells the client what size to be. The client picks its own size (a terminal rounds to its cell grid) and limen reports it with `dimensions`.
+- `limen_window_v1.propose_size` tells the client what size to be. The client picks its own size (a terminal rounds to its cell grid) and limen reports it with `dimensions`, with the proposal's serial (below).
 - `limen_node_v1.set_size` sets the box on screen.
 
 The normal case for a window is to use only `propose_size` and leave the box following the content: when the new buffer arrives, the box moves from the old size to the new with the size motion. An explicit box size is for special cases; whenever the box and the committed size differ, limen fits the content (and its decorations) into the box by scaling, which is fine for a moment of motion and blurry if it stays.
+
+### Which proposal a size answers
+
+A client slower than the WM may answer proposal *N* after *N + 1* has gone out, and on sizes alone the WM cannot tell a late answer from the window's own choice: proposals of 500 and 800 px are outstanding and the window commits 790; a client rounding to cells of 10 px answered the newest (follow it), one with an untold minimum of 790 answered the first and will answer 800 next (wait). So `propose_size(w, h, serial)` carries a serial of the WM's choosing (non-zero, new for each proposal, a counter is enough), and `dimensions(w, h, serial)` says which proposal the committed size answers:
+
+- limen remembers, for each configure it sends a window, the newest proposal made so far (the configure carries that size); a proposal that changes nothing the window was last told sends no configure, and its serial then stands for that last configure if the window has not acknowledged it yet;
+- on a commit, the serial is the one recorded with the newest configure the window acknowledged since its previous commit, 0 if it acknowledged none (a size of its own) or the configure carried no proposal of this WM (before its first, or one of an earlier WM);
+- `dimensions` is sent when the size changes (the buffer held, as before) and also when a commit answers a newer proposal with the size the window already had (not held), so a proposal the window could not take is answered too.
+
+The WM follows a size whose serial is its newest proposal's or 0, and takes an older serial as a late answer (what the window draws now, not something to propose back). There is no history to keep and nothing to expire.
 
 ### Stacking
 
@@ -178,7 +202,9 @@ Besides app id, title, parent, size hints and the decoration hint: `modal` (a mo
 
 ## Outputs and layers
 
-`limen_output_v1` reports `wl_output` (the global's name, to match with the wl_output the WM binds), `name` (the connector, `DP-1`; `HEADLESS-1` for limen's headless backend), `identity` (make, model and serial number from EDID, each may be null), `geometry` (global logical area), `scale` (physical pixels per logical pixel, fractional) and `usable_area` (the area left after layer surfaces' exclusive zones; where the WM lays out windows). The wl_output global name changes when a monitor is unplugged and comes back; the connector name and the identity do not, so a WM remembers outputs by them. `primary` says which output is the main one (the user's choice in limen.toml, else the one at the layout's origin, else the compositor's first): the compositor puts what belongs to no output there, and the WM puts its first workspace and new windows no rule places there. It is sent with the output's first report and again when it changes; a change moves nothing.
+`limen_output_v1` reports `wl_output` (the global's name, to match with the wl_output the WM binds), `name` (the connector, `DP-1`; `HEADLESS-1` for limen's headless backend), `identity` (make, model and serial number from EDID, each may be null), `geometry` (global logical area), `scale` (physical pixels per logical pixel times 120, exact; see below) and `usable_area` (the area left after layer surfaces' exclusive zones; where the WM lays out windows). The wl_output global name changes when a monitor is unplugged and comes back; the connector name and the identity do not, so a WM remembers outputs by them. `primary` says which output is the main one (the user's choice in limen.toml, else the one at the layout's origin, else the compositor's first): the compositor puts what belongs to no output there, and the WM puts its first workspace and new windows no rule places there. It is sent with the output's first report and again when it changes; a change moves nothing.
+
+**The physical pixel grid.** limen keeps every output's scale a multiple of 1/120 (a configured 1.33 becomes 160/120), the unit clients get from `wp_fractional_scale_v1`, and reports it exactly as that numerator (it was `wl_fixed` before the sixth revision: steps of 1/256, so 1.1 arrived as 1.1015625). A logical coordinate `x` is at physical pixel `(x - output.x) * scale / 120`, and limen rounds the edges of what it draws to whole pixels. With integer logical coordinates the lines that are whole pixels lie every `120 / gcd(scale, 120)` logical pixels from the output's position: 4 at 1.25 (5 pixels), 2 at 1.5, 4 at 1.75, 3 at 4/3, 5 at 1.2, 10 at 1.1, 1 at integer scales. A WM that puts both edges of a tile on that grid gets crisp edges, whole-pixel widths, and gaps of the same number of pixels between every pair of tiles; with edges off the grid, limen's rounding makes gaps differ by a pixel from one column to the next. A finer grid needs fractional positions on the wire, which this revision does not have.
 
 Layer surfaces are arranged by limen itself, by the layer-shell rules. The WM is told what each one is (`namespace`, `output`, `layer`, `keyboard_interactivity`); the namespace is how it tells the bar from other panels, so clients give each kind of layer surface its own namespace and where limen put it (`geometry`, sent again whenever it changes). The WM can override the position with `set_position` (and drop the override with `clear_position`), and hide or show it. A hidden layer surface keeps its exclusive zone. Keyboard focus: `exclusive` surfaces in the top or overlay layer take focus by themselves; `on_demand` surfaces get it through `seat.focus_layer`.
 
@@ -224,6 +250,7 @@ This answers the open question in the architecture: layers are part of this prot
 | manager | `sequence_order` | update state outside an update, or `update_finish` with none in progress |
 | manager | `role` | a surface given to `get_shell_surface` / `get_decoration` already has a role or a buffer |
 | manager | `unresponsive` | an update was not finished within limen's long timeout |
+| manager | `revision` | the global was bound at another version than the compositor's revision (a window manager of another revision) |
 | window | `node_exists` | `get_node` twice |
 | window | `invalid_size` | negative proposed size |
 | window | `invalid_tag` | a tag longer than 1024 bytes |
