@@ -73,7 +73,7 @@ Between `limen` and any client that wants glass under its surface.
 
 - `limen_material_manager_v1`: the global; tells clients whether high-contrast mode is on, and the colour regions are filled with then; from version 2, the compositor's optional features (`capabilities`, the same bits as the window manager's), which is how any client learns them.
 - `limen_surface_materials_v1`: one per surface, holding a list of regions.
-- `limen_material_region_v1`: one region, a rounded rectangle (fractional, `wl_fixed`) with an opacity, blur, refraction, frost, tint (colour and amount) and rim light. Double-buffered, applied on the surface's commit.
+- `limen_material_region_v1`: one region, a rounded rectangle (fractional, `wl_fixed`) with an opacity, blur, refraction, frost, tint (colour and amount) and rim light; from version 3, the backdrop's saturation and vibrance and its luminance range (a ceiling and a floor). Double-buffered, applied on the surface's commit.
 
 Regions are objects rather than one "set the list" request, so parameters can be added later as new requests without changing the existing ones. High contrast is the compositor's switch, not a parameter; the protocol only reports it.
 
@@ -90,6 +90,14 @@ From the sixth revision on, the interfaces of `limen_window_management_v1` carry
 ## Changelog
 
 Revisions of the protocols before the first release. Each is incompatible with the one before, at version 1; the applications pin a revision. A new request, event or enum goes next to the messages it belongs with, not at the end of its interface, so the opcodes after it change; that is fine only because no revision promises compatibility with the one before.
+
+### `limen_materials_v1` version 3
+
+From the shell's look, which follows an earlier glass design for niri: legibility from dimming under the content rather than from a heavy tint, and a livelier backdrop. Compatible, materials only; the window-management revision stays the sixth.
+
+- `limen_material_region_v1.set_saturation(saturation, vibrance)` (`since="3"`): the backdrop's saturation around its own luminance in linear light (0 to 2, clamped at 2) and vibrance (0 to 1), which lifts muted colours more.
+- `limen_material_region_v1.set_luminance_range(floor, ceiling)` (`since="3"`): the backdrop's relative luminance brought between the two per pixel, with a soft knee on the sRGB lightness, white to exactly the ceiling and black to exactly the floor; before the tint and the rim light.
+- Both go at the end of the interface (no opcode moves); defaults leave the backdrop as it is. A client knows the compositor draws them from the version it bound (3); no capability bit.
 
 ### Sixth revision
 

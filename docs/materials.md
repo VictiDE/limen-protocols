@@ -10,11 +10,13 @@ Why the compositor draws it: only the compositor knows what is behind a surface 
 |---|---|---|
 | `limen_material_manager_v1` (global) | `destroy`, `get_surface_materials` | `capabilities` (version 2), `contrast` |
 | `limen_surface_materials_v1` (one per wl_surface) | `destroy`, `get_region` | — |
-| `limen_material_region_v1` (one per region) | `destroy`, `set_rounded_rect`, `set_opacity`, `set_blur`, `set_refraction`, `set_frost`, `set_tint`, `set_rim_light` | — |
+| `limen_material_region_v1` (one per region) | `destroy`, `set_rounded_rect`, `set_opacity`, `set_blur`, `set_refraction`, `set_frost`, `set_tint`, `set_rim_light`, `set_saturation` and `set_luminance_range` (version 3) | — |
 
 ### Versions and capabilities
 
 Version 2 (the sixth revision of the protocols) adds `capabilities(bits)`, sent once right after a bind at version 2, before `contrast`: the compositor's optional features, with the same bits as `limen_window_manager_v1.capabilities`. It is here because this is the global every client of limen binds anyway (the window-management global is only the window manager's). `nested_popups`: an `xdg_popup` may be the parent of another whatever the root of the chain, a layer surface included, so a panel's menu can open its submenu as a nested popup with a nested grab; scaena does that by default when it hears the bit. A client binds `1..=2`; with a compositor of version 1, or bound at 1, it hears no capabilities and assumes none. Everything else is unchanged, so version-1 clients and compositors keep working with version-2 ones.
+
+Version 3 adds the backdrop's tone to a region: `set_saturation` and `set_luminance_range` (see [Backdrop tone](#backdrop-tone-version-3)). They are requests at the end of `limen_material_region_v1`, so no opcode moves. A client tells that the compositor draws them by the version it bound: a manager bound at 3 or later makes regions of version 3, which take them; on an older object the client must not send them (libwayland refuses a request newer than its object). No capability bit is needed for them: a compositor that advertises version 3 draws them. A client that wants them binds `1..=3` and, given 2 or less, falls back (for example to a stronger tint, as before).
 
 ## Model
 
@@ -57,14 +59,63 @@ Every argument is a `wl_fixed` except the colour channels. Lengths are surface-l
 | `set_frost` | `amount` | roughness of the surface, 0 polished to 1 the roughest drawn: scattering softens the backdrop beyond the blur and spreads a growing share of the light wide (bright areas glow). No grain, no noise | 0 to 1 | — |
 | `set_tint` | `red, green, blue, alpha` (32-bit each), `amount` | `backdrop + (colour − backdrop) × alpha × amount`, in linear light, over the blurred, bent and frosted backdrop | amount 0 to 1 | — |
 | `set_rim_light` | `intensity`, `width` | white light added in linear light along the inside of the edge, falling to 0 at `width`; less on edges facing away from the compositor's light. Intensity 1 adds at most the compositor's full rim light, at most full white (limen: 0.55) | intensity 0 to 1, width ≥ 0 | a width beyond half the smaller side lights the whole region |
+| `set_saturation` (v3) | `saturation`, `vibrance` | the backdrop's saturation around its own luminance, in linear light: 0 grey, 1 unchanged, 2 twice as colourful; vibrance lifts muted colours more than saturated ones | saturation ≥ 0, vibrance 0 to 1 | saturation ≤ 2 |
+| `set_luminance_range` (v3) | `floor`, `ceiling` | the backdrop's relative luminance brought between the two, per pixel, with a soft knee; before the tint | each 0 to 1 | a floor above the ceiling is the ceiling |
 
 ### Colour
 
 - Colours (the tint, the high-contrast fill) are sRGB-encoded, with the sRGB transfer function; alpha is straight (not premultiplied). Each channel is a 32-bit value where `0xffffffff` is 100% (the convention river uses for border colours).
 - The compositor decodes them to linear light and mixes in linear light: blur, the tint mix (`alpha × amount` is a linear-light mix factor), rim light (an amount of linear white) and frost are all computed on linear values; the result is encoded for the output.
-- Amounts that are not colours (opacity, frost, tint amount, rim intensity) are plain fractions, not encoded.
+- Amounts that are not colours (opacity, frost, tint amount, rim intensity, saturation, vibrance) are plain fractions, not encoded. The luminance floor and ceiling are relative luminances in linear light (Y, as in WCAG), not encoded either.
+- The order for each pixel: the backdrop blurred, bent and frosted; its saturation; its luminance range; the tint mixed over; the rim light added.
 
 This settles the parameter set that `victi-session/docs/architecture.md` lists as not decided. limen draws all of them.
+
+## Backdrop tone (version 3)
+
+Two requests change the backdrop itself, before the client's tint goes over it. They exist for legibility and for life: a glass with a light tint keeps light text readable over a white window when its backdrop is kept under a ceiling, instead of being tinted almost opaque (VictiDE's shell tinted 46 to 96 % for this before); and a glass can make what it shows a little more colourful, or grey.
+
+Both work per pixel on the backdrop as blurred, bent and frosted. Neither looks at an average over the region: a ceiling must hold under every glyph, also where a small bright window lies behind a glass that is mostly over a dark one, and a per-pixel curve costs nothing more than a few arithmetic operations on the colour already read.
+
+### Saturation and vibrance
+
+With the pixel's colour `c` in linear light, its relative luminance `Y = 0.2126 R + 0.7152 G + 0.0722 B` and its chroma `C = E(max) − E(min)` (E the sRGB encoding, so C is 0 for grey and 1 for a full primary or secondary):
+
+```
+factor = saturation × (1 + vibrance × (1 − C))
+c'     = max(Y + (c − Y) × factor, 0)
+```
+
+The luminance is kept (the mix is around the colour's own grey, in linear light), so saturation does not change what the luminance range sees. Saturation 0 is grey, 1 unchanged, 2 twice as far from grey (the limit). Vibrance (0 to 1) lifts muted colours more than saturated ones, so a backdrop comes alive without strong colours turning garish. Saturation 1 and vibrance 0, the default, leave the backdrop bit for bit as it is.
+
+### Luminance range: a ceiling and a floor
+
+The limits are relative luminances in linear light, 0 to 1: the Y above, which is also WCAG's. Light text of luminance L, drawn opaque on a glass without tint, reads at a contrast of at least `(L + 0.05) / (ceiling + 0.05)` over any backdrop: for white text at 4.5:1, a ceiling of 0.183; at 7:1, 0.1. A dark tint over it only raises the contrast.
+
+The curve is a soft minimum, worked on the backdrop's lightness `l = E(min(Y, 1))` so that its knee is soft where the eye sees it as soft, with `c = E(ceiling)` and `f = E(min(floor, ceiling))`:
+
+```
+below the ceiling   l1 = l / (1 + k·l³)^(1/3),   k = 1/c³ − 1
+above the floor     l2 = (f³ + l1³·(1 − f³/c³))^(1/3)
+Y' = D(l2)                                        (D: sRGB decoding)
+darker:  c' = c × Y'/Y                (the colour kept)
+lighter: c' = c + (1 − c)·(Y' − Y)/(1 − Y)   (a veil of white light)
+```
+
+- White, and anything brighter, comes to exactly the ceiling; black to exactly the floor; nothing leaves the range, and brighter stays brighter.
+- Dark colours are hardly touched by the ceiling, bright ones hardly by the floor: at a ceiling of 0.183 (E = 0.465), a mid grey of Y 0.18 comes to 0.115 and a dark one of 0.02 to 0.0196.
+- A ceiling of 1 and a floor of 0 (the default) leave the backdrop bit for bit as it is; a ceiling of 0 makes it black.
+- Everything is continuous in both limits, so a client animates a dim by sending new limits with its frames.
+
+The curve is that of the maintainer's own niri glass (`adaptive-dim`, `L' = L / (1 + k·L³)^(1/3)` with white brought to `1 − dim`), which worked on sRGB-encoded luma; here it works on the lightness of the true luminance, so that the ceiling is a luminance a client can compute a contrast from. A the earlier design `adaptive-dim d` is a ceiling of `D(1 − d)`: 0.21 (its glass) is 0.59, 0.60 (its widgets) is 0.133. Its `adaptive-boost b`, a uniform veil of `0.15 b` white over encoded values, is close to a floor of `D(0.15 b)`; the floor here is a soft one that leaves bright colours alone.
+
+### With the rest
+
+- **Blur, refraction, frost**: the tone works on what they give.
+- **Tint and rim light** come after it, so the client's own colour is not dimmed or saturated, and the rim may be brighter than the ceiling.
+- **Glass on glass**: a region's backdrop includes the glass below it, already toned; the upper one applies its own range again (still within its limits).
+- **Opacity** fades the toned glass like the rest of the material.
+- **High contrast** replaces the region with its fill: saturation and range have no effect.
 
 ## High contrast
 
@@ -87,7 +138,6 @@ High contrast is the compositor's switch, not a parameter. The manager sends `co
 
 ## Deferred
 
-- Saturation and brightness of the backdrop (the "vibrancy" of some glass designs).
 - Rim light colour and light direction; shadows.
 - Continuous-curvature (squircle) corners and shapes other than rounded rectangles.
 - Reordering regions without recreating them.
