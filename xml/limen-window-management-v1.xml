@@ -164,6 +164,18 @@
           chain that ends in a toplevel is certain to be accepted.
         </description>
       </entry>
+      <entry name="pointer_regions" value="2"
+        summary="limen_seat_v1.set_pointer_regions and pointer_region">
+        <description summary="the pointer entering and leaving regions">
+          The window manager may declare regions of the layout with
+          limen_seat_v1.set_pointer_regions and is told which of them the
+          pointer is in (limen_seat_v1.pointer_region), for hot corners.
+          Without this bit the compositor does not know the request: a
+          window manager must not make it. Not told through
+          limen_material_manager_v1.capabilities (a window manager's
+          feature).
+        </description>
+      </entry>
     </enum>
 
     <event name="capabilities">
@@ -2260,6 +2272,75 @@
         Update state.
       </description>
     </request>
+
+    <!-- Added within the sixth revision behind the pointer_regions
+         capability: at the end of the interface, so the opcodes of the
+         messages before keep their numbers. -->
+
+    <request name="set_pointer_regions">
+      <description summary="declare regions whose entry and exit are reported">
+        Declare rectangles of the layout, in global logical coordinates,
+        that the window manager wants to hear the pointer enter and leave
+        (hot corners: a few pixels at an output's corner). The array holds
+        four int32 per region, x, y, width and height, in the host's byte
+        order; regions are numbered from 1 in the order given. It replaces
+        the regions declared before; an empty array declares none, which is
+        the default. A region of no size, or an array whose length is not a
+        multiple of 16 bytes, is ignored (the whole request with the
+        latter). At most 64 regions are taken; the rest are ignored.
+
+        The pointer is in a region when its position (as pointer_position
+        reports it) lies inside it: x &lt;= px &lt; x + width, and likewise
+        for y. Where regions overlap, the first one counts. Once the update
+        that declares them is applied, the pointer counts as in none of the
+        new regions until pointer_region says otherwise; if it is in one,
+        that is reported before the next update_start, which it starts.
+
+        Only a change starts an update: the pointer moving inside a region,
+        or outside all of them, reports nothing and starts nothing, so
+        declaring regions costs the window manager nothing while the pointer
+        is elsewhere.
+
+        Only allowed if the compositor's capabilities have pointer_regions.
+
+        Update state.
+      </description>
+      <arg name="regions" type="array" summary="x, y, width, height of each region, int32 each"/>
+    </request>
+
+    <enum name="pointer_region_block" bitfield="true">
+      <description summary="why the pointer's presence in a region should not count">
+        What holds the pointer while it is in a region: a window manager
+        that acts on the pointer resting somewhere (a hot corner) does not
+        act while any of these is set.
+      </description>
+      <entry name="none" value="0" summary="nothing holds the pointer"/>
+      <entry name="buttons" value="1"
+        summary="a pointer button is held, or a pointer operation runs"/>
+      <entry name="grab" value="2"
+        summary="a popup grab holds the pointer, or it is over a surface of the overlay layer"/>
+      <entry name="constraint" value="4"
+        summary="a pointer constraint (locked or confined pointer) is active"/>
+      <entry name="locked" value="8" summary="the session is locked"/>
+    </enum>
+
+    <event name="pointer_region">
+      <description summary="the declared region the pointer is in">
+        The region the pointer is in changed (from 1, as declared with
+        set_pointer_regions; 0 for none), or, while it is in one, what holds
+        it changed (pointer_region_block). The change may come from the
+        pointer moving, from outputs or regions changing under it, or from a
+        button, a grab, a constraint or the session lock beginning or ending.
+        Sent before an update_start, and that change alone starts an
+        update. In no region, block is always none: a button pressed
+        elsewhere reports nothing. Sent only while regions are declared,
+        also while the session is locked and during a pointer operation
+        (with the block saying so).
+      </description>
+      <arg name="region" type="uint" summary="the region, from 1; 0 for none"/>
+      <arg name="block" type="uint" enum="pointer_region_block"
+        summary="what holds the pointer there"/>
+    </event>
   </interface>
 
   <interface name="limen_key_binding_v1" version="6">

@@ -575,6 +575,7 @@ mod window_management {
             seat.keyboard_locks(s_seat::KeyboardLocks::CapsLock | s_seat::KeyboardLocks::NumLock);
             seat.switch_toggled(s_seat::SwitchKind::Lid, s_seat::SwitchState::On);
             seat.switch_toggled(s_seat::SwitchKind::TabletMode, s_seat::SwitchState::Off);
+            seat.pointer_region(2, s_seat::PointerRegionBlock::Buttons | s_seat::PointerRegionBlock::Locked);
             state.in_update = true;
             manager.update_start();
         }
@@ -648,6 +649,13 @@ mod window_management {
                     format!("get_key_binding {keysym:#x} {}", modifiers.bits())
                 }
                 s_seat::Request::ToggleShortcutsInhibitor => "toggle_shortcuts_inhibitor".into(),
+                s_seat::Request::SetPointerRegions { regions } => {
+                    let numbers: Vec<String> = regions
+                        .chunks_exact(4)
+                        .map(|b| i32::from_ne_bytes([b[0], b[1], b[2], b[3]]).to_string())
+                        .collect();
+                    format!("set_pointer_regions {}", numbers.join(","))
+                }
                 other => format!("seat {other:?}"),
             };
             state.log.push(entry);
@@ -733,6 +741,7 @@ mod window_management {
         seats: Vec<LimenSeatV1>,
         keyboard_locks: Option<c_seat::KeyboardLocks>,
         switches: Vec<(c_seat::SwitchKind, c_seat::SwitchState)>,
+        pointer_region: Option<(u32, c_seat::PointerRegionBlock)>,
         key_bindings: Vec<LimenKeyBindingV1>,
         updates: u32,
     }
@@ -791,6 +800,13 @@ mod window_management {
                         );
                         binding.enable();
                         seat.toggle_shortcuts_inhibitor();
+                        // A hot corner of 2 x 2 at the layout's origin and
+                        // one at the right edge of a 1920 wide output.
+                        let regions: Vec<u8> = [0i32, 0, 2, 2, 1918, -2, 2, 2]
+                            .iter()
+                            .flat_map(|v| v.to_ne_bytes())
+                            .collect();
+                        seat.set_pointer_regions(regions);
                         state.key_bindings.push(binding);
                     }
                     manager.update_finish();
@@ -855,6 +871,10 @@ mod window_management {
                     kind: WEnum::Value(kind),
                     state: WEnum::Value(switch_state),
                 } => state.switches.push((kind, switch_state)),
+                c_seat::Event::PointerRegion {
+                    region,
+                    block: WEnum::Value(block),
+                } => state.pointer_region = Some((region, block)),
                 _ => {}
             }
         }
@@ -922,6 +942,13 @@ mod window_management {
                 (c_seat::SwitchKind::TabletMode, c_seat::SwitchState::Off)
             ]
         );
+        assert_eq!(
+            wm.pointer_region,
+            Some((
+                2,
+                c_seat::PointerRegionBlock::Buttons | c_seat::PointerRegionBlock::Locked
+            ))
+        );
 
         let server = server.finish();
         assert_eq!(
@@ -937,6 +964,7 @@ mod window_management {
                 "set_switches 3",
                 "enable",
                 "toggle_shortcuts_inhibitor",
+                "set_pointer_regions 0,0,2,2,1918,-2,2,2",
                 "update_finish"
             ]
         );
