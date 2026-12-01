@@ -69,14 +69,24 @@ fn lint(file: &Path, problems: &mut Vec<String>) {
         problem("no interfaces".into());
     }
     let interface_names: HashSet<&str> = interfaces.iter().filter_map(|i| i.attribute("name")).collect();
+    // The interfaces of a protocol share one version (the revision, see
+    // `interface_versions_match_the_crate`).
+    let versions: HashSet<&str> = interfaces.iter().filter_map(|i| i.attribute("version")).collect();
+    if versions.len() > 1 {
+        problem(format!("the interfaces have different versions: {versions:?}"));
+    }
 
     for interface in &interfaces {
         let name = interface.attribute("name").unwrap_or("?");
         if !(name.starts_with("limen_") && name.ends_with("_v1")) {
             problem(format!("interface {name} is not named limen_*_v1"));
         }
-        if interface.attribute("version") != Some("1") {
-            problem(format!("interface {name} is not at version 1"));
+        if !interface
+            .attribute("version")
+            .and_then(|v| v.parse::<u32>().ok())
+            .is_some_and(|v| v >= 1)
+        {
+            problem(format!("interface {name} has no version of 1 or more"));
         }
         if !has_description(*interface) {
             problem(format!("interface {name} has no description"));
@@ -206,4 +216,29 @@ fn embedded_xml_matches_files() {
         read("limen-window-management-v1.xml")
     );
     assert_eq!(limen_protocols::xml::MATERIALS_V1, read("limen-materials-v1.xml"));
+}
+
+/// Every interface of a protocol has the version the crate names: the
+/// window-management revision, the materials version.
+#[test]
+fn interface_versions_match_the_crate() {
+    for (text, version) in [
+        (
+            limen_protocols::xml::WINDOW_MANAGEMENT_V1,
+            limen_protocols::window_management::REVISION,
+        ),
+        (limen_protocols::xml::MATERIALS_V1, limen_protocols::materials::VERSION),
+    ] {
+        let doc = Document::parse(text).unwrap();
+        let interfaces: Vec<Node<'_, '_>> = children(doc.root_element(), "interface").collect();
+        assert!(!interfaces.is_empty());
+        for interface in interfaces {
+            assert_eq!(
+                interface.attribute("version"),
+                Some(version.to_string().as_str()),
+                "{} has another version than the crate's {version}",
+                interface.attribute("name").unwrap_or("?")
+            );
+        }
+    }
 }

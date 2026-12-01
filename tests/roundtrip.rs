@@ -72,7 +72,8 @@ mod materials {
 
     use limen_protocols::materials::{client, server};
     use wayland_client::protocol::{wl_compositor, wl_registry, wl_surface};
-    use wayland_client::{Connection, Dispatch, QueueHandle, WEnum, globals::GlobalListContents};
+    use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, globals::GlobalListContents};
+    use wayland_server::Resource;
     use wayland_server::protocol::{wl_compositor as s_wl_compositor, wl_surface as s_wl_surface};
 
     use client::limen_material_manager_v1::{self as c_manager, LimenMaterialManagerV1};
@@ -162,6 +163,9 @@ mod materials {
             init: &mut wayland_server::DataInit<'_, Self>,
         ) {
             let manager = init.init(resource, ());
+            if manager.version() >= 2 {
+                manager.capabilities(s_manager::Capabilities::NestedPopups);
+            }
             manager.contrast(s_manager::Contrast::Normal, 0x2020_2020, 0x2020_2020, 0x2020_2020);
         }
     }
@@ -259,6 +263,8 @@ mod materials {
     #[derive(Default)]
     struct Client {
         contrast: Option<(c_manager::Contrast, [u32; 3])>,
+        /// The capabilities events, in order.
+        capabilities: Vec<c_manager::Capabilities>,
     }
 
     impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Client {
@@ -282,14 +288,20 @@ mod materials {
             _: &Connection,
             _: &QueueHandle<Self>,
         ) {
-            if let c_manager::Event::Contrast {
-                contrast: WEnum::Value(contrast),
-                fill_red,
-                fill_green,
-                fill_blue,
-            } = event
-            {
-                state.contrast = Some((contrast, [fill_red, fill_green, fill_blue]));
+            match event {
+                c_manager::Event::Contrast {
+                    contrast: WEnum::Value(contrast),
+                    fill_red,
+                    fill_green,
+                    fill_blue,
+                } => {
+                    assert!(state.contrast.is_none(), "contrast came before capabilities");
+                    state.contrast = Some((contrast, [fill_red, fill_green, fill_blue]));
+                }
+                c_manager::Event::Capabilities {
+                    capabilities: WEnum::Value(capabilities),
+                } => state.capabilities.push(capabilities),
+                _ => {}
             }
         }
     }
@@ -306,7 +318,7 @@ mod materials {
             Server::default(),
             |handle| {
                 handle.create_global::<Server, s_wl_compositor::WlCompositor, ()>(6, ());
-                handle.create_global::<Server, s_manager::LimenMaterialManagerV1, ()>(1, ());
+                handle.create_global::<Server, s_manager::LimenMaterialManagerV1, ()>(2, ());
             },
             vec![server_socket],
         );
@@ -317,7 +329,8 @@ mod materials {
         let mut client = Client::default();
 
         let compositor: wl_compositor::WlCompositor = globals.bind(&qh, 1..=6, ()).unwrap();
-        let manager: LimenMaterialManagerV1 = globals.bind(&qh, 1..=1, ()).unwrap();
+        let manager: LimenMaterialManagerV1 = globals.bind(&qh, 1..=2, ()).unwrap();
+        assert_eq!(manager.version(), 2);
         let surface = compositor.create_surface(&qh, ());
         let materials = manager.get_surface_materials(&surface, &qh, ());
         let region = materials.get_region(&qh, ());
@@ -332,6 +345,7 @@ mod materials {
         queue.roundtrip(&mut client).unwrap();
 
         assert_eq!(client.contrast, Some((c_manager::Contrast::Normal, [0x2020_2020; 3])));
+        assert_eq!(client.capabilities, [c_manager::Capabilities::NestedPopups]);
 
         let server = server.finish();
         assert_eq!(server.commits, 1);
@@ -350,6 +364,32 @@ mod materials {
             }]
         );
     }
+
+    /// A client of the first version (before the sixth revision), or one of
+    /// a compositor that advertises only version 1, hears no capabilities;
+    /// the rest works as before.
+    #[test]
+    fn version_1_hears_no_capabilities() {
+        for (advertised, wanted) in [(2, 1..=1), (1, 1..=2)] {
+            let (client_socket, server_socket) = UnixStream::pair().unwrap();
+            let server = TestServer::start(
+                Server::default(),
+                move |handle| {
+                    handle.create_global::<Server, s_manager::LimenMaterialManagerV1, ()>(advertised, ());
+                },
+                vec![server_socket],
+            );
+            let conn = Connection::from_socket(client_socket).unwrap();
+            let (globals, mut queue) = wayland_client::globals::registry_queue_init::<Client>(&conn).unwrap();
+            let mut client = Client::default();
+            let manager: LimenMaterialManagerV1 = globals.bind(&queue.handle(), wanted, ()).unwrap();
+            assert_eq!(manager.version(), 1);
+            queue.roundtrip(&mut client).unwrap();
+            assert!(client.capabilities.is_empty());
+            assert_eq!(client.contrast, Some((c_manager::Contrast::Normal, [0x2020_2020; 3])));
+            server.finish();
+        }
+    }
 }
 
 mod window_management {
@@ -362,11 +402,13 @@ mod window_management {
 
     use client::limen_key_binding_v1::{self as c_key_binding, LimenKeyBindingV1};
     use client::limen_node_v1::{self as c_node, LimenNodeV1};
+    use client::limen_output_v1::{self as c_output, LimenOutputV1};
     use client::limen_seat_v1::{self as c_seat, LimenSeatV1};
     use client::limen_window_manager_v1::{self as c_manager, LimenWindowManagerV1};
     use client::limen_window_v1::{self as c_window, LimenWindowV1};
     use server::limen_key_binding_v1 as s_key_binding;
     use server::limen_node_v1 as s_node;
+    use server::limen_output_v1 as s_output;
     use server::limen_seat_v1 as s_seat;
     use server::limen_window_manager_v1 as s_manager;
     use server::limen_window_v1 as s_window;
@@ -374,6 +416,9 @@ mod window_management {
 
     /// XF86AudioMute, a key that types no character.
     const AUDIO_MUTE: u32 = 0x1008_ff12;
+
+    /// The revision both sides of these tests speak: the global's version.
+    const REVISION: u32 = 6;
 
     /// A window manager compositor double: one window, one update, and a log
     /// of what the window manager asked for.
@@ -394,11 +439,22 @@ mod window_management {
             init: &mut wayland_server::DataInit<'_, Self>,
         ) {
             let manager = init.init(resource, ());
+            if manager.version() != REVISION {
+                manager.post_error(
+                    s_manager::Error::Revision,
+                    format!(
+                        "this compositor speaks revision {REVISION}, the window manager bound version {}",
+                        manager.version()
+                    ),
+                );
+                return;
+            }
             if state.bound {
                 manager.post_error(s_manager::Error::AlreadyBound, "a window manager is already bound");
                 return;
             }
             state.bound = true;
+            manager.capabilities(s_manager::Capabilities::NestedPopups);
             let window = client
                 .create_resource::<s_window::LimenWindowV1, (), Self>(handle, manager.version(), ())
                 .unwrap();
@@ -407,13 +463,18 @@ mod window_management {
             window.pid(4242, 1000, 100);
             window.app_id(Some("foot".into()));
             window.title(None);
-            window.dimensions(800, 600);
+            window.dimensions(800, 600, 0);
             window.current_node(40, 30, 0, 0, 1.0, 0.75, 1);
             window.current_clip(0, 0, 800, 600, 8.0, 8.0, 8.0, 8.0);
             let seat = client
                 .create_resource::<s_seat::LimenSeatV1, (), Self>(handle, manager.version(), ())
                 .unwrap();
             manager.seat(&seat);
+            let output = client
+                .create_resource::<s_output::LimenOutputV1, (), Self>(handle, manager.version(), ())
+                .unwrap();
+            manager.output(&output);
+            output.scale(150);
             seat.wl_seat(7);
             seat.keyboard_layouts(1);
             seat.keyboard_layout_name(0, "English (US)".into());
@@ -465,8 +526,8 @@ mod window_management {
             init: &mut wayland_server::DataInit<'_, Self>,
         ) {
             match request {
-                s_window::Request::ProposeSize { width, height } => {
-                    state.log.push(format!("propose_size {width}x{height}"));
+                s_window::Request::ProposeSize { width, height, serial } => {
+                    state.log.push(format!("propose_size {width}x{height} #{serial}"));
                 }
                 s_window::Request::GetNode { id } => {
                     init.init(id, ());
@@ -521,6 +582,19 @@ mod window_management {
         }
     }
 
+    impl wayland_server::Dispatch<s_output::LimenOutputV1, ()> for Server {
+        fn request(
+            _: &mut Self,
+            _: &wayland_server::Client,
+            _: &s_output::LimenOutputV1,
+            _: s_output::Request,
+            _: &(),
+            _: &wayland_server::DisplayHandle,
+            _: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+        }
+    }
+
     impl wayland_server::Dispatch<s_node::LimenNodeV1, ()> for Server {
         fn request(
             state: &mut Self,
@@ -551,9 +625,14 @@ mod window_management {
     /// A minimal window manager: proposes a size and places the one window.
     #[derive(Default)]
     struct Wm {
+        /// The events of the manager before the first window, by name.
+        first_events: Vec<&'static str>,
+        capabilities: Option<c_manager::Capabilities>,
         windows: Vec<LimenWindowV1>,
+        outputs: Vec<LimenOutputV1>,
+        scales: Vec<u32>,
         app_ids: Vec<Option<String>>,
-        dimensions: Option<(i32, i32)>,
+        dimensions: Option<(i32, i32, u32)>,
         current: Option<(i32, i32, i32, i32, f64, f64, u32)>,
         current_clip: Option<(i32, i32, i32, i32)>,
         nodes: Vec<LimenNodeV1>,
@@ -586,14 +665,25 @@ mod window_management {
             _: &Connection,
             qh: &QueueHandle<Self>,
         ) {
+            if state.windows.is_empty() {
+                state.first_events.push(match &event {
+                    c_manager::Event::Capabilities { .. } => "capabilities",
+                    c_manager::Event::Window { .. } => "window",
+                    _ => "other",
+                });
+            }
             match event {
+                c_manager::Event::Capabilities {
+                    capabilities: WEnum::Value(capabilities),
+                } => state.capabilities = Some(capabilities),
                 c_manager::Event::Window { id } => state.windows.push(id),
+                c_manager::Event::Output { id } => state.outputs.push(id),
                 c_manager::Event::Seat { id } => state.seats.push(id),
                 c_manager::Event::UpdateStart => {
                     state.updates += 1;
                     let group = manager.get_group(qh, ());
                     for window in &state.windows {
-                        window.propose_size(640, 480);
+                        window.propose_size(640, 480, 1);
                         let node = window.get_node(qh, ());
                         node.set_position(100, -50);
                         node.set_motion_spring(c_node::Property::Position | c_node::Property::Size, 800.0, 1.0);
@@ -618,6 +708,7 @@ mod window_management {
 
         wayland_client::event_created_child!(Wm, LimenWindowManagerV1, [
             c_manager::EVT_WINDOW_OPCODE => (LimenWindowV1, ()),
+            c_manager::EVT_OUTPUT_OPCODE => (LimenOutputV1, ()),
             c_manager::EVT_SEAT_OPCODE => (LimenSeatV1, ()),
         ]);
     }
@@ -634,7 +725,9 @@ mod window_management {
             match event {
                 c_window::Event::AppId { app_id } => state.app_ids.push(app_id),
                 c_window::Event::Pid { pid, uid, gid } => state.pids.push((pid, uid, gid)),
-                c_window::Event::Dimensions { width, height } => state.dimensions = Some((width, height)),
+                c_window::Event::Dimensions { width, height, serial } => {
+                    state.dimensions = Some((width, height, serial))
+                }
                 c_window::Event::CurrentNode {
                     x,
                     y,
@@ -674,6 +767,21 @@ mod window_management {
         }
     }
 
+    impl Dispatch<LimenOutputV1, ()> for Wm {
+        fn event(
+            state: &mut Self,
+            _: &LimenOutputV1,
+            event: c_output::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let c_output::Event::Scale { scale } = event {
+                state.scales.push(scale);
+            }
+        }
+    }
+
     wayland_client::delegate_noop!(Wm: ignore LimenNodeV1);
     wayland_client::delegate_noop!(Wm: ignore LimenKeyBindingV1);
 
@@ -683,7 +791,7 @@ mod window_management {
         let server = TestServer::start(
             Server::default(),
             |handle| {
-                handle.create_global::<Server, s_manager::LimenWindowManagerV1, ()>(1, ());
+                handle.create_global::<Server, s_manager::LimenWindowManagerV1, ()>(REVISION, ());
             },
             vec![server_socket],
         );
@@ -692,7 +800,7 @@ mod window_management {
         let (globals, mut queue) = wayland_client::globals::registry_queue_init::<Wm>(&conn).unwrap();
         let qh = queue.handle();
         let mut wm = Wm::default();
-        let _manager: LimenWindowManagerV1 = globals.bind(&qh, 1..=1, ()).unwrap();
+        let _manager: LimenWindowManagerV1 = globals.bind(&qh, REVISION..=REVISION, ()).unwrap();
 
         // The first roundtrip delivers the window and update_start; the
         // second makes sure the server has processed the reply.
@@ -703,7 +811,11 @@ mod window_management {
         assert_eq!(wm.windows.len(), 1);
         assert_eq!(wm.app_ids, vec![Some("foot".to_string())]);
         assert_eq!(wm.pids, vec![(4242, 1000, 100)]);
-        assert_eq!(wm.dimensions, Some((800, 600)));
+        assert_eq!(wm.first_events.first(), Some(&"capabilities"));
+        assert_eq!(wm.capabilities, Some(c_manager::Capabilities::NestedPopups));
+        assert_eq!(wm.outputs.len(), 1);
+        assert_eq!(wm.scales, [150]);
+        assert_eq!(wm.dimensions, Some((800, 600, 0)));
         assert_eq!(wm.current, Some((40, 30, 0, 0, 1.0, 0.75, 1)));
         assert_eq!(wm.current_clip, Some((0, 0, 800, 600)));
         assert_eq!(
@@ -723,7 +835,7 @@ mod window_management {
             server.log,
             [
                 "get_group",
-                "propose_size 640x480",
+                "propose_size 640x480 #1",
                 "get_node",
                 "set_position 100,-50",
                 "spring 3 800 1",
@@ -744,7 +856,7 @@ mod window_management {
         let server = TestServer::start(
             Server::default(),
             |handle| {
-                handle.create_global::<Server, s_manager::LimenWindowManagerV1, ()>(1, ());
+                handle.create_global::<Server, s_manager::LimenWindowManagerV1, ()>(REVISION, ());
             },
             vec![first_server, second_server],
         );
@@ -752,13 +864,17 @@ mod window_management {
         let first = Connection::from_socket(first_client).unwrap();
         let (first_globals, mut first_queue) = wayland_client::globals::registry_queue_init::<Wm>(&first).unwrap();
         let mut first_wm = Wm::default();
-        let _first_manager: LimenWindowManagerV1 = first_globals.bind(&first_queue.handle(), 1..=1, ()).unwrap();
+        let _first_manager: LimenWindowManagerV1 = first_globals
+            .bind(&first_queue.handle(), REVISION..=REVISION, ())
+            .unwrap();
         first_queue.roundtrip(&mut first_wm).unwrap();
 
         let second = Connection::from_socket(second_client).unwrap();
         let (second_globals, mut second_queue) = wayland_client::globals::registry_queue_init::<Wm>(&second).unwrap();
         let mut second_wm = Wm::default();
-        let second_manager: LimenWindowManagerV1 = second_globals.bind(&second_queue.handle(), 1..=1, ()).unwrap();
+        let second_manager: LimenWindowManagerV1 = second_globals
+            .bind(&second_queue.handle(), REVISION..=REVISION, ())
+            .unwrap();
         assert!(second_queue.roundtrip(&mut second_wm).is_err());
 
         let error = second
@@ -770,5 +886,63 @@ mod window_management {
         assert!(first.protocol_error().is_none());
 
         server.finish();
+    }
+
+    /// A window manager of an earlier revision binds version 1 (all it
+    /// knows): the compositor refuses it with the revision error, whose
+    /// message names both, before sending it anything else.
+    #[test]
+    fn a_window_manager_of_an_earlier_revision_gets_the_revision_error() {
+        let (client_socket, server_socket) = UnixStream::pair().unwrap();
+        let server = TestServer::start(
+            Server::default(),
+            |handle| {
+                handle.create_global::<Server, s_manager::LimenWindowManagerV1, ()>(REVISION, ());
+            },
+            vec![server_socket],
+        );
+        let conn = Connection::from_socket(client_socket).unwrap();
+        let (globals, mut queue) = wayland_client::globals::registry_queue_init::<Wm>(&conn).unwrap();
+        let mut wm = Wm::default();
+        let manager: LimenWindowManagerV1 = globals.bind(&queue.handle(), 1..=1, ()).unwrap();
+        assert!(queue.roundtrip(&mut wm).is_err());
+        let error = conn.protocol_error().expect("no protocol error");
+        assert_eq!(error.code, s_manager::Error::Revision as u32);
+        assert_eq!(error.object_id, manager.id().protocol_id());
+        assert!(error.message.contains("revision 6"), "{}", error.message);
+        assert!(error.message.contains("version 1"), "{}", error.message);
+        assert!(wm.capabilities.is_none() && wm.windows.is_empty());
+        let server = server.finish();
+        assert!(!server.bound, "the refused window manager took the global");
+    }
+
+    /// A compositor of an earlier revision advertises version 1: a window
+    /// manager of this revision sees that in the registry and does not bind
+    /// (binding at its own version would be a wl_registry error).
+    #[test]
+    fn a_compositor_of_an_earlier_revision_is_seen_before_binding() {
+        let (client_socket, server_socket) = UnixStream::pair().unwrap();
+        let server = TestServer::start(
+            Server::default(),
+            |handle| {
+                handle.create_global::<Server, s_manager::LimenWindowManagerV1, ()>(1, ());
+            },
+            vec![server_socket],
+        );
+        let conn = Connection::from_socket(client_socket).unwrap();
+        let (globals, queue) = wayland_client::globals::registry_queue_init::<Wm>(&conn).unwrap();
+        let advertised = globals.contents().with_list(|list| {
+            list.iter()
+                .find(|g| g.interface == "limen_window_manager_v1")
+                .map(|g| g.version)
+        });
+        assert_eq!(advertised, Some(1));
+        let bound = globals.bind::<LimenWindowManagerV1, _, _>(&queue.handle(), REVISION..=REVISION, ());
+        assert!(matches!(
+            bound,
+            Err(wayland_client::globals::BindError::UnsupportedVersion)
+        ));
+        let server = server.finish();
+        assert!(!server.bound);
     }
 }

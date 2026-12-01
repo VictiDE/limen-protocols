@@ -48,7 +48,7 @@
     document are to be interpreted as described in IETF RFC 2119.
   </description>
 
-  <interface name="limen_window_manager_v1" version="1">
+  <interface name="limen_window_manager_v1" version="6">
     <description summary="window manager global">
       Only one window manager may be bound at a time. The compositor should
       advertise this global only to the client it trusts to be the window
@@ -119,6 +119,19 @@
       it sends nothing more about it, ignores requests on objects created
       from it, and does not announce it again to this window manager. A
       window manager that binds later is told about it again.
+
+      Revisions. Until the first release of the compositor and window
+      manager that use it, this protocol changes in incompatible ways, and
+      both sides must speak the same revision. From the sixth revision on,
+      the version of every interface of this protocol is the revision (the
+      revisions before the sixth all had version 1). A compositor advertises
+      the global at the version of its revision; a window manager binds it
+      at the version of its own revision, and only if the global is
+      advertised at that version or a later one (otherwise it should tell
+      the user that the compositor is older than it is and exit, rather than
+      bind). Binding the global at any version other than the compositor's
+      revision is the revision protocol error, whose message names both
+      revisions.
     </description>
 
     <enum name="error">
@@ -130,7 +143,40 @@
         summary="the given wl_surface already has a role or a buffer"/>
       <entry name="unresponsive" value="3"
         summary="the window manager did not finish an update in time"/>
+      <entry name="revision" value="4"
+        summary="the global was bound at a version other than the compositor's revision"/>
     </enum>
+
+    <enum name="capabilities" bitfield="true">
+      <description summary="what the compositor supports beyond this revision's text">
+        Features that compositors speaking this revision may or may not have.
+        A client ignores bits it does not know.
+      </description>
+      <entry name="none" value="0" summary="none of the features below"/>
+      <entry name="nested_popups" value="1"
+        summary="an xdg_popup may be the parent of another whatever the root of the chain">
+        <description summary="popups of popups of any root">
+          An xdg_popup may be the parent of another xdg_popup (a submenu)
+          whatever the root of their chain of parents is: a toplevel, a
+          layer surface (zwlr_layer_surface_v1.get_popup), or a decoration
+          or shell surface of the window manager (their get_popup); nested
+          grabs work on such chains as on a toplevel's. Without it, only a
+          chain that ends in a toplevel is certain to be accepted.
+        </description>
+      </entry>
+    </enum>
+
+    <event name="capabilities">
+      <description summary="the compositor's optional features">
+        The optional features this compositor has. Sent once, as the first
+        event on this object, right after the global is bound and before
+        the events of the first update. The same set is told to every client
+        through limen_material_manager_v1.capabilities (limen_materials_v1,
+        version 2).
+      </description>
+      <arg name="capabilities" type="uint" enum="capabilities"
+        summary="the features the compositor has"/>
+    </event>
 
     <request name="stop">
       <description summary="stop sending events">
@@ -331,7 +377,7 @@
     </request>
   </interface>
 
-  <interface name="limen_window_v1" version="1">
+  <interface name="limen_window_v1" version="6">
     <description summary="a toplevel window">
       A logical window, for example an xdg_toplevel (or an X11 window shown
       through xwayland-satellite, which is an xdg_toplevel too).
@@ -445,17 +491,43 @@
     <event name="dimensions">
       <description summary="the window's content size">
         The size of the window's content, as committed by the window, in
-        logical pixels. Width and height are greater than zero.
+        logical pixels, and which proposal it answers. Width and height are
+        greater than zero.
 
-        It is sent when the window first commits a buffer and whenever the
-        committed size changes, whether in response to propose_size or because
-        the window resized itself. The compositor holds the buffer with the
-        new size until the update following this event is finished (for at
-        most a compositor-defined time), so the window manager can redraw
-        decorations in sync, see limen_decoration_v1.sync_next_commit.
+        The serial is the one of the newest propose_size whose configure the
+        window acknowledged (xdg_surface.ack_configure) after its previous
+        commit and before the commit that has this size: the proposal this
+        size answers, perhaps rounded or clamped by the window (a terminal's
+        cells, a minimum size it does not tell). It is 0 when the window
+        acknowledged no configure since its previous commit (a size of its
+        own choosing), and when the configures it acknowledged carried no
+        proposal of this window manager (the window's first configure before
+        any propose_size, a proposal made by an earlier window manager). A
+        proposal that changes nothing the window was last told sends no new
+        configure; its serial then stands for the configure that told that
+        size, if the window has not acknowledged that one yet.
+
+        Several proposals may be outstanding when a slow window commits. A
+        serial older than the newest proposal made is a late answer to a
+        proposal replaced since; the newest one's serial or 0 is the size
+        the window takes now. Window managers use this to follow a window's
+        own size without proposing an old one back.
+
+        It is sent when the window first commits a buffer, whenever the
+        committed size changes, whether in response to propose_size or
+        because the window resized itself, and when a commit answers a newer
+        proposal than the last dimensions event said with the size the
+        window already had (a proposal it could not take). The compositor
+        holds a buffer with a new size until the update following this event
+        is finished (for at most a compositor-defined time), so the window
+        manager can redraw decorations in sync, see
+        limen_decoration_v1.sync_next_commit; a commit that only answers a
+        proposal with the same size is not held.
       </description>
       <arg name="width" type="int" summary="content width"/>
       <arg name="height" type="int" summary="content height"/>
+      <arg name="serial" type="uint"
+        summary="serial of the proposal this size answers, 0 for none"/>
     </event>
 
     <enum name="decoration_hint">
@@ -513,7 +585,15 @@
         value is an invalid_size protocol error.
 
         The window may take a different size, for example a terminal rounds to
-        its cell size. The size it takes is reported with the dimensions event.
+        its cell size. The size it takes is reported with the dimensions event,
+        together with the serial of the proposal it answers.
+
+        The serial is the window manager's own; the compositor only reports
+        it back. It should be greater than 0 (0 in dimensions means no
+        proposal) and differ from the serials of the proposals to this window
+        that may still be outstanding, for example a counter of the window
+        manager's that grows with every proposal. A proposal replaces the
+        previous one, whose serial then stands only for late answers.
 
         This only tells the window; how large the window's node appears on
         screen is set on the node, see limen_node_v1.set_size.
@@ -522,6 +602,8 @@
       </description>
       <arg name="width" type="int" summary="proposed content width, 0 to let the window choose"/>
       <arg name="height" type="int" summary="proposed content height, 0 to let the window choose"/>
+      <arg name="serial" type="uint"
+        summary="the window manager's serial for this proposal, reported back by dimensions"/>
     </request>
 
     <enum name="states" bitfield="true">
@@ -820,7 +902,7 @@
     </request>
   </interface>
 
-  <interface name="limen_node_v1" version="1">
+  <interface name="limen_node_v1" version="6">
     <description summary="something placed on screen">
       A node is what the window manager places: a window (with its popups and
       decorations), a shell surface, or a view of a window
@@ -1239,7 +1321,7 @@
     </request>
   </interface>
 
-  <interface name="limen_decoration_v1" version="1">
+  <interface name="limen_decoration_v1" version="6">
     <description summary="a window manager surface attached to a window">
       A surface of the window manager (a frame, a title bar, a shadow) attached
       to a window. It is part of the window's node: it moves, scales, fades and
@@ -1339,7 +1421,7 @@
     </request>
   </interface>
 
-  <interface name="limen_shell_surface_v1" version="1">
+  <interface name="limen_shell_surface_v1" version="6">
     <description summary="a surface for the window manager's own interface">
       A surface of the window manager that is not attached to a window: an
       overview backdrop, a window switcher, labels. It is placed through its
@@ -1408,7 +1490,7 @@
     </request>
   </interface>
 
-  <interface name="limen_view_v1" version="1">
+  <interface name="limen_view_v1" version="6">
     <description summary="a window's content shown a second time">
       A view shows a window's content once more, live, where the window
       manager places it: a thumbnail in a window switcher, a preview on a
@@ -1465,7 +1547,7 @@
     </request>
   </interface>
 
-  <interface name="limen_output_v1" version="1">
+  <interface name="limen_output_v1" version="6">
     <description summary="a logical output">
       An area of the global logical coordinate space that is one output for
       window management, usually one monitor. Outputs never overlap when an
@@ -1540,9 +1622,23 @@
     <event name="scale">
       <description summary="the output's scale">
         The output's scale: physical pixels per logical pixel, possibly
-        fractional. Sent when the output appears and whenever it changes.
+        fractional, as the numerator of a fraction with a denominator of 120
+        (the unit of wp_fractional_scale_v1.preferred_scale: 150 is 1.25).
+        The compositor keeps every output's scale a multiple of 1/120, so
+        this is exactly the scale it draws the output at, and the one it
+        tells clients on the output to draw at.
+
+        A logical coordinate x (relative to the output's position, see the
+        geometry event) is at physical pixel x * scale / 120 of the output.
+        So with integer logical coordinates, the edges that fall on whole
+        physical pixels are the multiples of 120 / gcd(scale, 120) logical
+        pixels from the output's position (4 at 1.25, 2 at 1.5, 1 at 2): a
+        window manager that puts the edges of what it places on those lines
+        gets crisp edges and gaps of whole pixels.
+
+        Sent when the output appears and whenever it changes.
       </description>
-      <arg name="scale" type="fixed" summary="physical pixels per logical pixel"/>
+      <arg name="scale" type="uint" summary="physical pixels per logical pixel, times 120"/>
     </event>
 
     <event name="primary">
@@ -1577,7 +1673,7 @@
     </event>
   </interface>
 
-  <interface name="limen_layer_v1" version="1">
+  <interface name="limen_layer_v1" version="6">
     <description summary="a layer-shell surface">
       A zwlr_layer_surface_v1 of some client, for example the shell's bar.
 
@@ -1712,7 +1808,7 @@
     </request>
   </interface>
 
-  <interface name="limen_seat_v1" version="1">
+  <interface name="limen_seat_v1" version="6">
     <description summary="a seat: keyboard focus, bindings, pointer operations">
       One user's set of input devices. Through it the window manager routes
       keyboard focus, defines key and pointer bindings, and runs pointer
@@ -2165,7 +2261,7 @@
     </request>
   </interface>
 
-  <interface name="limen_key_binding_v1" version="1">
+  <interface name="limen_key_binding_v1" version="6">
     <description summary="a key binding">
       A key binding defined with limen_seat_v1.get_key_binding. While it is
       enabled, a key press that matches it is not sent to the focused client;
@@ -2338,7 +2434,7 @@
     </event>
   </interface>
 
-  <interface name="limen_pointer_binding_v1" version="1">
+  <interface name="limen_pointer_binding_v1" version="6">
     <description summary="a pointer binding">
       A pointer binding defined with limen_seat_v1.get_pointer_binding. While
       it is enabled, a button press that matches it is not sent to the surface
@@ -2400,7 +2496,7 @@
     </event>
   </interface>
 
-  <interface name="limen_gesture_binding_v1" version="1">
+  <interface name="limen_gesture_binding_v1" version="6">
     <description summary="a touchpad gesture binding">
       A gesture binding defined with limen_seat_v1.get_gesture_binding.
       While it is enabled, a touchpad gesture whose kind and number of

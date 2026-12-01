@@ -43,7 +43,7 @@
     document are to be interpreted as described in IETF RFC 2119.
   </description>
 
-  <interface name="limen_material_manager_v1" version="1">
+  <interface name="limen_material_manager_v1" version="2">
     <description summary="material global">
       The global through which clients attach materials to their surfaces. Any
       client may bind it.
@@ -101,9 +101,42 @@
       <arg name="fill_green" type="uint" summary="green of the high-contrast fill, 32-bit, sRGB-encoded"/>
       <arg name="fill_blue" type="uint" summary="blue of the high-contrast fill, 32-bit, sRGB-encoded"/>
     </event>
+
+    <enum name="capabilities" bitfield="true" since="2">
+      <description summary="what the compositor supports beyond the protocols' text">
+        Features that a compositor may or may not have. The values are those
+        of limen_window_manager_v1.capabilities (limen_window_management_v1).
+        A client ignores bits it does not know.
+      </description>
+      <entry name="none" value="0" summary="none of the features below"/>
+      <entry name="nested_popups" value="1"
+        summary="an xdg_popup may be the parent of another whatever the root of the chain">
+        <description summary="popups of popups of any root">
+          An xdg_popup may be the parent of another xdg_popup (a submenu)
+          whatever the root of their chain of parents is: a toplevel, a
+          layer surface (zwlr_layer_surface_v1.get_popup), or a surface of
+          the window manager; nested grabs work on such chains as on a
+          toplevel's. Without it, only a chain that ends in a toplevel is
+          certain to be accepted, so a client should not nest popups of a
+          layer surface's popup.
+        </description>
+      </entry>
+    </enum>
+
+    <event name="capabilities" since="2">
+      <description summary="the compositor's optional features">
+        The optional features this compositor has, so that a client can use
+        them without risking a protocol error on a compositor that lacks
+        them. Sent once, right after the global is bound at version 2 or
+        later, before the first contrast event. A client that bound version
+        1, or a compositor that advertises only version 1, has none of them.
+      </description>
+      <arg name="capabilities" type="uint" enum="capabilities"
+        summary="the features the compositor has"/>
+    </event>
   </interface>
 
-  <interface name="limen_surface_materials_v1" version="1">
+  <interface name="limen_surface_materials_v1" version="2">
     <description summary="the material regions of one surface">
       The list of material regions of one wl_surface, in drawing order: a
       region created later is drawn above the regions created before it.
@@ -148,7 +181,7 @@
     </request>
   </interface>
 
-  <interface name="limen_material_region_v1" version="1">
+  <interface name="limen_material_region_v1" version="2">
     <description summary="one region with one material">
       A rounded rectangle on a surface and the material drawn in it. Every
       request on this interface is double-buffered: it takes effect with the

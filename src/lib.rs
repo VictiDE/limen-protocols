@@ -89,6 +89,14 @@ macro_rules! limen_protocol {
 ///
 /// See `docs/window-management.md` for the model in prose.
 pub mod window_management {
+    /// The revision of the protocol these bindings speak. From the sixth
+    /// revision on it is also the version of every interface: a compositor
+    /// advertises the global at it and refuses a window manager that binds
+    /// another (`limen_window_manager_v1.error.revision`); a window manager
+    /// binds at it, and does not bind a global advertised at a lower one.
+    /// The revisions before the sixth all had version 1.
+    pub const REVISION: u32 = 6;
+
     limen_protocol!("xml/limen-window-management-v1.xml");
 }
 
@@ -99,5 +107,11 @@ pub mod window_management {
 ///
 /// See `docs/materials.md` for the model in prose.
 pub mod materials {
+    /// The version of `limen_material_manager_v1` (and of the other
+    /// interfaces) these bindings speak. Version 2 (the sixth revision of
+    /// the protocols) adds `capabilities`; a client that binds version 1
+    /// works as before.
+    pub const VERSION: u32 = 2;
+
     limen_protocol!("xml/limen-materials-v1.xml");
 }
