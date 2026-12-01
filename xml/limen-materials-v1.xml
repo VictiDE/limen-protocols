@@ -383,42 +383,47 @@
         bright window lies behind a mostly dark glass. The tint and the rim
         light come after it and may take the result past either limit.
 
-        Both limits are relative luminances in linear light, from 0 (black)
-        to 1 (white): the Y of set_saturation, and of WCAG's contrast ratio.
-        So text of luminance L drawn opaque on a glass without tint reads at
-        a contrast of at least (L + 0.05) / (ceiling + 0.05) over any
-        backdrop; for white text and a contrast of 4.5, a ceiling of 0.183.
+        Both limits are grey levels, given as the protocol's colours are:
+        sRGB-encoded, each a 32-bit value where 0 is black and 0xffffffff
+        white. Their luminance is D(level), D the sRGB decoding function:
+        the relative luminance Y of set_saturation, which is also that of
+        WCAG's contrast ratio. So text of luminance L drawn opaque on a glass
+        without tint reads at a contrast of at least
+        (L + 0.05) / (D(ceiling) + 0.05) over any backdrop; for white text
+        at 4.5:1, a ceiling whose luminance is 0.183, which is the grey
+        level 0.465 (0x77054d63).
 
         The curve works on the backdrop's lightness l = E(min(Y, 1)), E the
-        sRGB encoding function, so that its knee is soft where the eye sees
-        it as soft. With c = E(ceiling) and f = E(min(floor, ceiling)):
+        sRGB encoding function, in which the limits are given, so that its
+        knee is soft where the eye sees it as soft. With c the ceiling and
+        f the floor, at most c, as fractions from 0 to 1:
 
           below the ceiling: l1 = l / (1 + k × l³)^(1/3), k = 1 / c³ − 1
           above the floor:   l2 = (f³ + l1³ × (1 − f³ / c³))^(1/3)
 
-        and the new luminance is Y' = D(l2), D the sRGB decoding function.
-        The first takes white, and anything brighter, to exactly the
-        ceiling, leaves dark colours almost as they are and never brightens;
-        the second takes black to exactly the floor, leaves what is well
-        above it almost as it is and never darkens. Neither leaves the range
-        from floor to ceiling, and each pixel keeps its order of brightness
-        against the others. A pixel made darker keeps its colour,
-        c' = c × Y' / Y; a pixel lifted gets white light added, as a veil
-        does: c' = c + (1 − c) × (Y' − Y) / (1 − Y).
+        and the new luminance is Y' = D(l2). The first takes white, and
+        anything brighter, to exactly the ceiling, leaves dark colours
+        almost as they are and never brightens; the second takes black to
+        exactly the floor, leaves what is well above it almost as it is and
+        never darkens. Neither leaves the range from floor to ceiling, and
+        each pixel keeps its order of brightness against the others. A
+        pixel made darker keeps its colour, c' = c × Y' / Y; a pixel lifted
+        gets white light added, as a veil does:
+        c' = c + (1 − c) × (Y' − Y) / (1 − Y).
 
-        A ceiling of 1 is no ceiling and a floor of 0 no floor; the default,
-        floor 0 and ceiling 1, leaves the backdrop exactly as it is. A
-        ceiling of 0 makes the backdrop black. The result changes
-        continuously with both limits, so a client can animate them by
-        sending new ones with the commits of its frames.
+        A ceiling of white is no ceiling and a floor of black no floor; the
+        default, black and white, leaves the backdrop exactly as it is. A
+        ceiling of black makes the backdrop black. A floor above the
+        ceiling is drawn as the ceiling. The result changes continuously
+        with both limits, so a client can animate them by sending new ones
+        with the commits of its frames.
 
-        A floor or a ceiling outside 0 to 1 is an invalid_value protocol
-        error. A floor above the ceiling is drawn as the ceiling. The
-        compositor may approximate the curve within one step of the output's
-        encoding, but keeps the limits, within that step and its dither.
+        The compositor may approximate the curve within one step of the
+        output's encoding, but keeps the limits, within that step and its
+        dither.
       </description>
-      <arg name="floor" type="fixed" summary="lowest luminance, linear, 0 to 1"/>
-      <arg name="ceiling" type="fixed" summary="highest luminance, linear, 0 to 1"/>
+      <arg name="floor" type="uint" summary="darkest grey level, 32-bit, sRGB-encoded"/>
+      <arg name="ceiling" type="uint" summary="brightest grey level, 32-bit, sRGB-encoded"/>
     </request>
   </interface>
 </protocol>

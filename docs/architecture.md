@@ -96,7 +96,7 @@ Revisions of the protocols before the first release. Each is incompatible with t
 From the shell's look, which follows an earlier glass design for niri: legibility from dimming under the content rather than from a heavy tint, and a livelier backdrop. Compatible, materials only; the window-management revision stays the sixth.
 
 - `limen_material_region_v1.set_saturation(saturation, vibrance)` (`since="3"`): the backdrop's saturation around its own luminance in linear light (0 to 2, clamped at 2) and vibrance (0 to 1), which lifts muted colours more.
-- `limen_material_region_v1.set_luminance_range(floor, ceiling)` (`since="3"`): the backdrop's relative luminance brought between the two per pixel, with a soft knee on the sRGB lightness, white to exactly the ceiling and black to exactly the floor; before the tint and the rim light.
+- `limen_material_region_v1.set_luminance_range(floor, ceiling)` (`since="3"`): two grey levels, sRGB-encoded 32-bit values like the colours; the backdrop's luminance brought between theirs per pixel, with a soft knee on the sRGB lightness, white to exactly the ceiling and black to exactly the floor; before the tint and the rim light.
 - Both go at the end of the interface (no opcode moves); defaults leave the backdrop as it is. A client knows the compositor draws them from the version it bound (3); no capability bit.
 
 ### Sixth revision

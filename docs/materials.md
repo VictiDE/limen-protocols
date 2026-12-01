@@ -60,13 +60,13 @@ Every argument is a `wl_fixed` except the colour channels. Lengths are surface-l
 | `set_tint` | `red, green, blue, alpha` (32-bit each), `amount` | `backdrop + (colour − backdrop) × alpha × amount`, in linear light, over the blurred, bent and frosted backdrop | amount 0 to 1 | — |
 | `set_rim_light` | `intensity`, `width` | white light added in linear light along the inside of the edge, falling to 0 at `width`; less on edges facing away from the compositor's light. Intensity 1 adds at most the compositor's full rim light, at most full white (limen: 0.55) | intensity 0 to 1, width ≥ 0 | a width beyond half the smaller side lights the whole region |
 | `set_saturation` (v3) | `saturation`, `vibrance` | the backdrop's saturation around its own luminance, in linear light: 0 grey, 1 unchanged, 2 twice as colourful; vibrance lifts muted colours more than saturated ones | saturation ≥ 0, vibrance 0 to 1 | saturation ≤ 2 |
-| `set_luminance_range` (v3) | `floor`, `ceiling` | the backdrop's relative luminance brought between the two, per pixel, with a soft knee; before the tint | each 0 to 1 | a floor above the ceiling is the ceiling |
+| `set_luminance_range` (v3) | `floor`, `ceiling` (32-bit each, sRGB-encoded grey levels) | the backdrop's luminance brought between those of the two greys, per pixel, with a soft knee; before the tint | any | a floor above the ceiling is the ceiling |
 
 ### Colour
 
 - Colours (the tint, the high-contrast fill) are sRGB-encoded, with the sRGB transfer function; alpha is straight (not premultiplied). Each channel is a 32-bit value where `0xffffffff` is 100% (the convention river uses for border colours).
 - The compositor decodes them to linear light and mixes in linear light: blur, the tint mix (`alpha × amount` is a linear-light mix factor), rim light (an amount of linear white) and frost are all computed on linear values; the result is encoded for the output.
-- Amounts that are not colours (opacity, frost, tint amount, rim intensity, saturation, vibrance) are plain fractions, not encoded. The luminance floor and ceiling are relative luminances in linear light (Y, as in WCAG), not encoded either.
+- Amounts that are not colours (opacity, frost, tint amount, rim intensity, saturation, vibrance) are plain fractions, not encoded. The luminance floor and ceiling are grey levels, so they are given as colours are: sRGB-encoded 32-bit values (a `wl_fixed` has steps of 1/256, too coarse for a dark level: the luminance of an encoded step near black is 1/3300, of 1/256 in linear light about thirteen of them).
 - The order for each pixel: the backdrop blurred, bent and frosted; its saturation; its luminance range; the tint mixed over; the rim light added.
 
 This settles the parameter set that `victi-session/docs/architecture.md` lists as not decided. limen draws all of them.
@@ -90,9 +90,11 @@ The luminance is kept (the mix is around the colour's own grey, in linear light)
 
 ### Luminance range: a ceiling and a floor
 
-The limits are relative luminances in linear light, 0 to 1: the Y above, which is also WCAG's. Light text of luminance L, drawn opaque on a glass without tint, reads at a contrast of at least `(L + 0.05) / (ceiling + 0.05)` over any backdrop: for white text at 4.5:1, a ceiling of 0.183; at 7:1, 0.1. A dark tint over it only raises the contrast.
+The limits are grey levels, sRGB-encoded like the protocol's colours (32-bit, `0xffffffff` white). Their luminance `D(level)` is the Y above, which is also WCAG's relative luminance. Light text of luminance L, drawn opaque on a glass without tint, reads at a contrast of at least `(L + 0.05) / (D(ceiling) + 0.05)` over any backdrop: for white text at 4.5:1, a ceiling of luminance 0.183, the grey level 0.465 (`0x77054d63`); at 7:1, luminance 0.1, level 0.349. A dark tint over it only raises the contrast.
 
-The curve is a soft minimum, worked on the backdrop's lightness `l = E(min(Y, 1))` so that its knee is soft where the eye sees it as soft, with `c = E(ceiling)` and `f = E(min(floor, ceiling))`:
+They are encoded rather than linear because the curve works on the encoded lightness anyway, because a client thinks of them as greys (the darkest and brightest the glass shows), and for precision: the 32-bit channel keeps a floor near black exact, where a `wl_fixed` in linear light would step by 1/256.
+
+The curve is a soft minimum, worked on the backdrop's lightness `l = E(min(Y, 1))` so that its knee is soft where the eye sees it as soft, with `c` the ceiling and `f` the floor (at most `c`), as fractions:
 
 ```
 below the ceiling   l1 = l / (1 + k·l³)^(1/3),   k = 1/c³ − 1
@@ -103,11 +105,11 @@ lighter: c' = c + (1 − c)·(Y' − Y)/(1 − Y)   (a veil of white light)
 ```
 
 - White, and anything brighter, comes to exactly the ceiling; black to exactly the floor; nothing leaves the range, and brighter stays brighter.
-- Dark colours are hardly touched by the ceiling, bright ones hardly by the floor: at a ceiling of 0.183 (E = 0.465), a mid grey of Y 0.18 comes to 0.115 and a dark one of 0.02 to 0.0196.
-- A ceiling of 1 and a floor of 0 (the default) leave the backdrop bit for bit as it is; a ceiling of 0 makes it black.
+- Dark colours are hardly touched by the ceiling, bright ones hardly by the floor: at a ceiling of level 0.465 (luminance 0.183), a mid grey of Y 0.18 comes to 0.115 and a dark one of 0.02 to 0.0196.
+- A ceiling of white and a floor of black (the default) leave the backdrop bit for bit as it is; a ceiling of black makes it black.
 - Everything is continuous in both limits, so a client animates a dim by sending new limits with its frames.
 
-The curve is that of the maintainer's own niri glass (`adaptive-dim`, `L' = L / (1 + k·L³)^(1/3)` with white brought to `1 − dim`), which worked on sRGB-encoded luma; here it works on the lightness of the true luminance, so that the ceiling is a luminance a client can compute a contrast from. A the earlier design `adaptive-dim d` is a ceiling of `D(1 − d)`: 0.21 (its glass) is 0.59, 0.60 (its widgets) is 0.133. Its `adaptive-boost b`, a uniform veil of `0.15 b` white over encoded values, is close to a floor of `D(0.15 b)`; the floor here is a soft one that leaves bright colours alone.
+The curve is that of an earlier glass design for niri (`adaptive-dim`, `L' = L / (1 + k·L³)^(1/3)` with white brought to `1 − dim`), which worked on the luma of sRGB-encoded values; here it works on the lightness of the true luminance, so that the ceiling has a luminance a client can compute a contrast from. That design's `adaptive-dim d` is a ceiling of level `1 − d`: 0.21 (its glass) is 0.79 (luminance 0.59), 0.60 (its widgets) is 0.40 (luminance 0.133). Its `adaptive-boost b`, a uniform veil of `0.15 b` white over encoded values, is close to a floor of level `0.15 b`; the floor here is a soft one that leaves bright colours alone.
 
 ### With the rest
 
