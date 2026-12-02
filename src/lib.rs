@@ -8,6 +8,8 @@
 //!   the one window manager.
 //! - [`materials`]: `limen_materials_v1`, for any client that wants the
 //!   compositor to draw glass under its surface.
+//! - [`pointer_position`]: `limen_pointer_position_v1`, the pointer's
+//!   position anywhere, for trusted clients.
 //!
 //! Enable the `client` feature for bindings on `wayland-client` and the
 //! `server` feature for bindings on `wayland-server`. The version floors of
@@ -24,6 +26,8 @@ pub mod xml {
     pub const WINDOW_MANAGEMENT_V1: &str = include_str!("../xml/limen-window-management-v1.xml");
     /// `xml/limen-materials-v1.xml`
     pub const MATERIALS_V1: &str = include_str!("../xml/limen-materials-v1.xml");
+    /// `xml/limen-pointer-position-v1.xml`
+    pub const POINTER_POSITION_V1: &str = include_str!("../xml/limen-pointer-position-v1.xml");
 }
 
 // Generates `client` and `server` modules for one protocol XML, the same way
@@ -85,7 +89,8 @@ macro_rules! limen_protocol {
 /// Interfaces: `limen_window_manager_v1` (the global), `limen_window_v1`,
 /// `limen_node_v1`, `limen_decoration_v1`, `limen_shell_surface_v1`,
 /// `limen_output_v1`, `limen_layer_v1`, `limen_seat_v1`,
-/// `limen_key_binding_v1` and `limen_pointer_binding_v1`.
+/// `limen_key_binding_v1`, `limen_pointer_binding_v1` and
+/// `limen_workspace_v1`.
 ///
 /// See `docs/window-management.md` for the model in prose.
 pub mod window_management {
@@ -118,4 +123,18 @@ pub mod materials {
     pub const VERSION: u32 = 4;
 
     limen_protocol!("xml/limen-materials-v1.xml");
+}
+
+/// `limen_pointer_position_v1`: the pointer's position anywhere on the
+/// desktop, for trusted (unsandboxed) clients, sent only to watches and
+/// only when it moves.
+///
+/// Interfaces: `limen_pointer_position_manager_v1` (the global) and
+/// `limen_pointer_watch_v1`.
+pub mod pointer_position {
+    /// The version of `limen_pointer_position_manager_v1` these bindings
+    /// speak.
+    pub const VERSION: u32 = 1;
+
+    limen_protocol!("xml/limen-pointer-position-v1.xml");
 }

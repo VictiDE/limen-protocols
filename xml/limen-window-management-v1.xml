@@ -176,6 +176,45 @@
           feature).
         </description>
       </entry>
+      <entry name="workspaces" value="4"
+        summary="get_workspace and limen_workspace_v1">
+        <description summary="the window manager's workspaces served to clients">
+          The window manager may describe its workspaces with get_workspace
+          and limen_workspace_v1; the compositor serves them to clients as
+          ext-workspace-v1 (taskbars, bars) and passes their requests back
+          as limen_workspace_v1 events. Without this bit the compositor does
+          not know get_workspace: a window manager must not make it.
+        </description>
+      </entry>
+      <entry name="toplevel_management" value="8"
+        summary="windows served to taskbars, the minimized state">
+        <description summary="windows served to clients with their states">
+          The compositor serves the windows to clients as
+          wlr-foreign-toplevel-management-unstable-v1 (taskbars, docks):
+          title, app id, outputs, parent and states, where activated is
+          keyboard focus, maximized and fullscreen are the states of
+          limen_window_v1.set_states, and minimized is the minimized bit of
+          set_states, which only this capability allows. What such a client
+          asks of a window reaches the window manager as the events a
+          window's own requests make: maximize_requested,
+          unmaximize_requested, fullscreen_requested,
+          exit_fullscreen_requested, minimize_requested, and
+          activation_requested (to activate it, and to bring back a window
+          that is minimized); a request to close it is passed to the window
+          as limen_window_v1.close passes it. So the window manager decides
+          as it does for the window's own requests.
+        </description>
+      </entry>
+      <entry name="output_details" value="16"
+        summary="limen_output_v1.transform, mode and modes">
+        <description summary="each output's transform and modes">
+          The compositor can tell each output's transform, current mode and
+          the modes the monitor offers (limen_output_v1.transform, mode and
+          modes), once the window manager asked for them with
+          enable_features. Without this bit the compositor does not know
+          enable_features: a window manager must not make it.
+        </description>
+      </entry>
     </enum>
 
     <event name="capabilities">
@@ -386,6 +425,61 @@
         should make this request only when the user explicitly asks to log
         out, never when it merely exits itself.
       </description>
+    </request>
+
+    <!-- Added within the sixth revision behind the workspaces and
+         output_details capabilities: at the end of the interface, so the
+         opcodes of the messages before keep their numbers. -->
+
+    <request name="enable_features">
+      <description summary="ask for the events of optional features">
+        The window manager understands the events of these optional
+        features, which are sent only after this request (a window manager
+        built before a feature was added would not know its events). Of the
+        capabilities, only output_details needs it: from then on each
+        output's transform, mode and modes events are sent, at once for the
+        outputs there are (before the next update_start, which they start)
+        and with every change. Bits the compositor does not have, and bits
+        of features that need no enabling, are ignored. Each request adds to
+        the features enabled before.
+
+        Only allowed if the compositor's capabilities have output_details.
+        May be made at any time.
+      </description>
+      <arg name="features" type="uint" enum="capabilities"
+        summary="the features whose events the window manager wants"/>
+    </request>
+
+    <request name="get_workspace">
+      <description summary="describe a workspace to clients">
+        Create a workspace object: a workspace of the window manager as
+        clients see it through ext-workspace-v1 (a bar's workspace
+        buttons). The window manager describes it with the requests of
+        limen_workspace_v1 and hears what clients ask of it through its
+        events. The compositor keeps no workspaces of its own and moves
+        nothing for them: what a workspace holds and shows stays the window
+        manager's.
+
+        workspace_id is the workspace's id for clients
+        (ext_workspace_handle_v1.id): it never changes for this object, and
+        should stay the same for the same workspace across restarts of the
+        window manager and sessions, as far as the window manager can tell;
+        an empty string gives the workspace no id (clients then treat it as
+        temporary). Two live workspace objects must not have the same
+        non-empty id; the compositor then gives the later one none.
+
+        The workspace takes effect with the next update_finish (the one of
+        the current update, if one is in progress), with what its requests
+        set until then; before it has an output (set_output) it belongs to
+        no group. At most 1024 workspaces are shown to clients; the
+        compositor ignores more.
+
+        Only allowed if the compositor's capabilities have workspaces. May
+        be made at any time.
+      </description>
+      <arg name="id" type="new_id" interface="limen_workspace_v1" summary="the new workspace"/>
+      <arg name="workspace_id" type="string"
+        summary="the stable id for clients, or an empty string for none"/>
     </request>
   </interface>
 
@@ -628,6 +722,17 @@
       <entry name="tiled_right" value="16" summary="the right edge touches another element of a tiled layout"/>
       <entry name="tiled_top" value="32" summary="the top edge touches another element of a tiled layout"/>
       <entry name="tiled_bottom" value="64" summary="the bottom edge touches another element of a tiled layout"/>
+      <entry name="minimized" value="128"
+        summary="the window manager keeps the window minimized (toplevel_management)">
+        <description summary="minimized, for taskbars">
+          The window manager keeps the window minimized (hidden until
+          brought back). Not passed to the window (xdg-shell has no such
+          state); told to taskbars (see the toplevel_management capability).
+          Added within the sixth revision: only allowed if the compositor's
+          capabilities have toplevel_management; a compositor without it
+          passes the bit on to nobody.
+        </description>
+      </entry>
     </enum>
 
     <request name="set_states">
@@ -1684,6 +1789,49 @@
       <arg name="width" type="int" summary="width in logical pixels"/>
       <arg name="height" type="int" summary="height in logical pixels"/>
     </event>
+
+    <!-- Added within the sixth revision behind the output_details
+         capability, sent only after enable_features asked for it: at the
+         end of the interface, so the opcodes of the messages before keep
+         their numbers. -->
+
+    <event name="transform">
+      <description summary="the output's transform">
+        How the output's content is rotated and flipped on the monitor, as
+        wl_output.transform says it. Sent before an update_start: when the
+        output appears, when output_details is enabled, and whenever it
+        changes.
+      </description>
+      <arg name="transform" type="int"
+        summary="the output's transform, a wl_output.transform value"/>
+    </event>
+
+    <event name="modes">
+      <description summary="the modes the monitor offers">
+        Every mode the output can be set to, as the monitor and the
+        compositor's backend offer them: four int32 per mode, in the host's
+        byte order: width and height in physical pixels, the refresh rate
+        in mHz (0 when the output has no fixed rate) and flags (1: the
+        monitor's preferred mode). The current mode is among them. Sent
+        before the mode event, under the same rules as transform: when the
+        output appears, when output_details is enabled, and whenever the
+        list changes. An output whose backend takes any size (limen's
+        headless outputs) lists the modes it was given.
+      </description>
+      <arg name="modes" type="array"
+        summary="width, height, refresh in mHz and flags of each mode, int32 each"/>
+    </event>
+
+    <event name="mode">
+      <description summary="the output's current mode">
+        The output's current mode: width and height in physical pixels
+        (before the transform), and the refresh rate in mHz (0 when the
+        output has no fixed rate). Sent under the same rules as transform.
+      </description>
+      <arg name="width" type="int" summary="width in physical pixels"/>
+      <arg name="height" type="int" summary="height in physical pixels"/>
+      <arg name="refresh" type="int" summary="refresh rate in mHz, 0 for none"/>
+    </event>
   </interface>
 
   <interface name="limen_layer_v1" version="6">
@@ -2673,6 +2821,145 @@
       <arg name="cancelled" type="uint" summary="1 if the gesture was cancelled, else 0"/>
       <arg name="velocity_x" type="fixed" summary="horizontal velocity in logical pixels per second"/>
       <arg name="velocity_y" type="fixed" summary="vertical velocity in logical pixels per second"/>
+    </event>
+  </interface>
+
+  <interface name="limen_workspace_v1" version="6">
+    <description summary="a workspace of the window manager, as clients see it">
+      A workspace as the window manager describes it to clients, which the
+      compositor serves as an ext_workspace_handle_v1 (a bar's workspace
+      button). Made with limen_window_manager_v1.get_workspace (capability
+      workspaces). The output a workspace is on (set_output) is its
+      workspace group: the compositor serves one group per output, holding
+      the workspaces set to that output, in no order of their own (clients
+      order them by coordinates).
+
+      The requests that describe it are update state: they take effect
+      together with the update_finish that ends their update, when the
+      compositor tells clients everything that changed in one batch. The
+      events report what clients asked; like other events they are sent
+      before an update_start, and they start one. A client's requests that
+      it committed together are reported together, in the order made.
+      Clients may ask anything; the window manager decides what to do, and
+      the compositor changes nothing by itself.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="the workspace is gone">
+        The workspace is gone: clients are told it was removed with the
+        next update_finish (or at once, if no update is in progress). May
+        be made at any time.
+      </description>
+    </request>
+
+    <request name="set_name">
+      <description summary="the name shown to people">
+        The workspace's name for clients to show (ext_workspace_handle_v1.name),
+        for example its number as text. Empty until set.
+
+        Update state.
+      </description>
+      <arg name="name" type="string" summary="the name"/>
+    </request>
+
+    <request name="set_coordinates">
+      <description summary="where the workspace is in its group">
+        The workspace's place in its group, as
+        ext_workspace_handle_v1.coordinates says it: uint32 per dimension,
+        in the host's byte order, for example one uint32 with its index for
+        workspaces in a row. Within a group coordinates should be unique
+        and of the same number of dimensions. An empty array (the default)
+        gives no place. At most 16 dimensions are taken; an array whose
+        length is not a multiple of 4 bytes is ignored.
+
+        Update state.
+      </description>
+      <arg name="coordinates" type="array" summary="uint32 per dimension"/>
+    </request>
+
+    <enum name="state" bitfield="true">
+      <description summary="the workspace's states">
+        The same values as ext_workspace_handle_v1.state.
+      </description>
+      <entry name="none" value="0" summary="none of the states"/>
+      <entry name="active" value="1" summary="shown on its output"/>
+      <entry name="urgent" value="2" summary="a window on it asks for attention"/>
+      <entry name="hidden" value="4" summary="clients should not show it"/>
+    </enum>
+
+    <request name="set_state">
+      <description summary="the workspace's states">
+        Which states the workspace is in, replacing those set before (none
+        until set).
+
+        Update state.
+      </description>
+      <arg name="state" type="uint" enum="state" summary="the states"/>
+    </request>
+
+    <enum name="capabilities" bitfield="true">
+      <description summary="what clients may ask of the workspace">
+        The same values as ext_workspace_handle_v1.workspace_capabilities.
+      </description>
+      <entry name="none" value="0" summary="nothing"/>
+      <entry name="activate" value="1" summary="activate_requested may come"/>
+      <entry name="deactivate" value="2" summary="deactivate_requested may come"/>
+      <entry name="remove" value="4" summary="remove_requested may come"/>
+      <entry name="assign" value="8" summary="assign_requested may come"/>
+    </enum>
+
+    <request name="set_capabilities">
+      <description summary="what clients may ask">
+        What clients may ask of the workspace (none until set). The
+        compositor tells clients, and passes on only requests it allows.
+
+        Update state.
+      </description>
+      <arg name="capabilities" type="uint" enum="capabilities" summary="the requests allowed"/>
+    </request>
+
+    <request name="set_output">
+      <description summary="the output the workspace belongs to">
+        The output whose group the workspace is in, or null for none (a
+        workspace of an output that is gone, not yet moved elsewhere).
+        An output that is removed takes its workspaces out of its group;
+        they are in none until set_output names another.
+
+        Update state.
+      </description>
+      <arg name="output" type="object" interface="limen_output_v1" allow-null="true"
+        summary="the output, or null"/>
+    </request>
+
+    <event name="activate_requested">
+      <description summary="a client asks to show the workspace">
+        A client asked that the workspace be activated (shown), for example
+        a click on a bar's button. Only sent if the capabilities allow it.
+      </description>
+    </event>
+
+    <event name="deactivate_requested">
+      <description summary="a client asks to stop showing the workspace">
+        A client asked that the workspace be deactivated. Only sent if the
+        capabilities allow it.
+      </description>
+    </event>
+
+    <event name="remove_requested">
+      <description summary="a client asks to remove the workspace">
+        A client asked that the workspace be removed. Only sent if the
+        capabilities allow it.
+      </description>
+    </event>
+
+    <event name="assign_requested">
+      <description summary="a client asks to move the workspace to another output">
+        A client asked that the workspace be moved to the group of this
+        output. Only sent if the capabilities allow it, and only for an
+        output the window manager has an object for.
+      </description>
+      <arg name="output" type="object" interface="limen_output_v1"
+        summary="the output whose group was named"/>
     </event>
   </interface>
 </protocol>

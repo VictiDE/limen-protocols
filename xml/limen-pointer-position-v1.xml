@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="limen_pointer_position_v1">
+  <copyright>
+    SPDX-FileCopyrightText: © 2026 The VictiDE authors
+    SPDX-License-Identifier: MIT
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to
+    deal in the Software without restriction, including without limitation the
+    rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+    sell copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+    IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="the pointer's position anywhere, for trusted clients">
+    Wayland tells a client where the pointer is only while it is over one
+    of the client's surfaces. A desktop shell's scenes sometimes need it
+    everywhere: a wallpaper that moves with the pointer (parallax), a trail
+    drawn after the cursor on a surface that takes no input. This protocol
+    reports the pointer's position on the whole desktop to a client that
+    asks for it.
+
+    Where the pointer is, all the time, says much about what a person does
+    in other programs, so the global is for trusted clients only: the
+    compositor must not offer it to sandboxed clients (connected through
+    wp_security_context_v1), and may offer it to fewer. It reports nothing
+    while the session is locked.
+
+    Reporting costs nothing while no watch exists: the compositor sends
+    positions only to watches, only when the pointer moved, and at most
+    once per frame of the fastest output.
+
+    The key words "must", "must not", "required", "shall", "shall not",
+    "should", "should not", "recommended", "may", and "optional" in this
+    document are to be interpreted as described in IETF RFC 2119.
+  </description>
+
+  <interface name="limen_pointer_position_manager_v1" version="1">
+    <description summary="makes pointer watches">
+      The global. A client makes a watch while it needs the position, and
+      destroys it when it no longer does.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Watches made through it stay.
+      </description>
+    </request>
+
+    <request name="get_watch">
+      <description summary="start watching the pointer">
+        Make a watch: the outputs of the layout and the pointer's position
+        at once, then each move of the pointer.
+      </description>
+      <arg name="id" type="new_id" interface="limen_pointer_watch_v1" summary="the new watch"/>
+    </request>
+  </interface>
+
+  <interface name="limen_pointer_watch_v1" version="1">
+    <description summary="the pointer's position, as it moves">
+      Coordinates are in the compositor's global logical coordinate space
+      (the space of xdg_output.logical_position), and relative to an
+      output's top-left corner for the output-local ones.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop watching">
+        Nothing more is sent.
+      </description>
+    </request>
+
+    <event name="output">
+      <description summary="an output of the layout">
+        One output of the layout: its connector name (as wl_output.name)
+        and the area it covers, in global logical coordinates. The outputs
+        are sent when the watch is made and again, all of them, whenever
+        they change (one came, went, moved or was resized), each time
+        followed by outputs_done; the list before is then replaced.
+      </description>
+      <arg name="name" type="string" summary="the output's connector name"/>
+      <arg name="x" type="int" summary="x in global coordinates"/>
+      <arg name="y" type="int" summary="y in global coordinates"/>
+      <arg name="width" type="int" summary="width in logical pixels"/>
+      <arg name="height" type="int" summary="height in logical pixels"/>
+    </event>
+
+    <event name="outputs_done">
+      <description summary="the list of outputs is complete">
+        The output events since the last outputs_done (or since the watch
+        was made) are every output there is now.
+      </description>
+    </event>
+
+    <event name="position">
+      <description summary="where the pointer is">
+        The pointer's position: global, and relative to the output it is
+        on, with that output's name (an empty string and 0, 0 if it is on
+        none). Sent when the watch is made, then when the pointer has moved
+        since the last position sent, at most once per frame of the fastest
+        output (only the latest position: positions between are dropped).
+        Nothing is sent while the pointer rests, nor while the session is
+        locked; after the lock, the position is sent again if it changed.
+      </description>
+      <arg name="x" type="fixed" summary="x in global coordinates"/>
+      <arg name="y" type="fixed" summary="y in global coordinates"/>
+      <arg name="output" type="string" summary="the name of the output it is on, or empty"/>
+      <arg name="output_x" type="fixed" summary="x relative to that output"/>
+      <arg name="output_y" type="fixed" summary="y relative to that output"/>
+    </event>
+  </interface>
+</protocol>

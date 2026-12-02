@@ -161,7 +161,11 @@ fn protocols_are_present() {
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
-    for expected in ["limen-materials-v1.xml", "limen-window-management-v1.xml"] {
+    for expected in [
+        "limen-materials-v1.xml",
+        "limen-pointer-position-v1.xml",
+        "limen-window-management-v1.xml",
+    ] {
         assert!(names.iter().any(|n| n == expected), "{expected} is missing from xml/");
     }
 }
@@ -216,6 +220,10 @@ fn embedded_xml_matches_files() {
         read("limen-window-management-v1.xml")
     );
     assert_eq!(limen_protocols::xml::MATERIALS_V1, read("limen-materials-v1.xml"));
+    assert_eq!(
+        limen_protocols::xml::POINTER_POSITION_V1,
+        read("limen-pointer-position-v1.xml")
+    );
 }
 
 /// Every interface of a protocol has the version the crate names: the
@@ -228,6 +236,10 @@ fn interface_versions_match_the_crate() {
             limen_protocols::window_management::REVISION,
         ),
         (limen_protocols::xml::MATERIALS_V1, limen_protocols::materials::VERSION),
+        (
+            limen_protocols::xml::POINTER_POSITION_V1,
+            limen_protocols::pointer_position::VERSION,
+        ),
     ] {
         let doc = Document::parse(text).unwrap();
         let interfaces: Vec<Node<'_, '_>> = children(doc.root_element(), "interface").collect();
