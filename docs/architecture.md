@@ -77,6 +77,8 @@ Between `limen` and any client that wants glass under its surface.
 - `limen_material_manager_v1`: the global; tells clients whether high-contrast mode is on, and the colour regions are filled with then; from version 2, the compositor's optional features (`capabilities`, the same bits as the window manager's), which is how any client learns them.
 - `limen_surface_materials_v1`: one per surface, holding a list of regions.
 - `limen_material_region_v1`: one region, a rounded rectangle (fractional, `wl_fixed`) with an opacity, blur, refraction, frost, tint (colour and amount) and rim light; from version 3, the backdrop's saturation and vibrance and its luminance range (a ceiling and a floor). Double-buffered, applied on the surface's commit.
+- `limen_material_group_v1` (version 4): regions of one surface drawn as one piece of glass.
+- `limen_material_shader_v1` (version 5): a client's WGSL function the compositor draws a region with instead of the built-in material (`set_shader`, 128 `vec4` parameters per region, optionally an outline of the shader's own); privileged (sandboxed clients are refused with `failed`), limited and watched ([material-shaders.md](material-shaders.md)).
 
 Regions are objects rather than one "set the list" request, so parameters can be added later as new requests without changing the existing ones. High contrast is the compositor's switch, not a parameter; the protocol only reports it.
 
@@ -111,6 +113,18 @@ From what pleamar shells and ordinary bars need on limen. Compatible: added at t
 - `limen_output_v1.transform`, `modes` and `mode`.
 
 `limen_pointer_position_v1`, new, version 1: `limen_pointer_position_manager_v1` (`destroy`, `get_watch`) and `limen_pointer_watch_v1` (`destroy`; `output`, `outputs_done`, `position`). For trusted clients only.
+
+### Materials version 5: shaders
+
+For effects other than the built-in glass (liquid distortion, ripples, halftone, pixelation, chromatic aberration, grainy frost, other lighting, glass of any shape over other windows). Compatible; `limen_window_management_v1` is unchanged. The design and its limits: [material-shaders.md](material-shaders.md).
+
+`limen_materials_v1`:
+
+- Version 5 (`materials::VERSION`), on top of version 4. New requests at the end of their interfaces (no opcode moves).
+- `limen_material_manager_v1.create_shader(id, name, source, size, flags)` and the `shader_flags` bitfield (`animated`, `pointer`): WGSL from a file descriptor, at most 64 KiB in limen.
+- `limen_material_shader_v1`: `destroy`; events `ready` and `failed(message)`, exactly one of them in answer to `create_shader`, and `failed` once after `ready` when the compositor switches the shader off. Refusal is never a protocol error: a sandboxed client, too many shaders, a source that breaks a rule all get `failed`.
+- `limen_material_region_v1.set_shader(shader)` (null: the built-in material), `set_parameter(index, x, y, z, w)` (binary32 bit patterns) and `set_parameter_colour(index, r, g, b, a)` (the protocol's colour encoding, given to the shader in linear light, premultiplied), 128 `vec4` slots; the `invalid_parameter` error for an index of 128 or more, `invalid_value` for a value that is not finite.
+- The shader interface (`fn material(m: MaterialIn) -> vec4<f32>`, `backdrop`, `backdrop_blur`, `material_param`, and optionally `fn material_outline(p: vec2<f32>) -> f32`, the region's shape) as text in the crate: `materials::shader::INTERFACE` and `CHECK_STUBS`.
 
 ### Materials version 4: groups
 

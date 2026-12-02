@@ -79,10 +79,12 @@ mod materials {
     use client::limen_material_group_v1::LimenMaterialGroupV1;
     use client::limen_material_manager_v1::{self as c_manager, LimenMaterialManagerV1};
     use client::limen_material_region_v1::LimenMaterialRegionV1;
+    use client::limen_material_shader_v1::{self as c_shader, LimenMaterialShaderV1};
     use client::limen_surface_materials_v1::LimenSurfaceMaterialsV1;
     use server::limen_material_group_v1 as s_group;
     use server::limen_material_manager_v1 as s_manager;
     use server::limen_material_region_v1 as s_region;
+    use server::limen_material_shader_v1 as s_shader;
     use server::limen_surface_materials_v1 as s_materials;
 
     /// One region as the test server sees it.
@@ -103,6 +105,12 @@ mod materials {
         /// The group's number (in the order the groups were made) and the
         /// fillet (version 4).
         group: Option<(u32, f64)>,
+        /// The shader's number (in the order they were made), or none
+        /// (version 5).
+        shader: Option<u32>,
+        /// Parameters set: index, the four values as sent, and whether it
+        /// was a colour (version 5).
+        parameters: Vec<(u32, [u32; 4], bool)>,
     }
 
     /// Double-buffered like a compositor would: requests go to `pending`,
@@ -113,6 +121,8 @@ mod materials {
         committed: Vec<Region>,
         commits: u32,
         groups: u32,
+        /// Shaders made: name, source and flags (version 5).
+        shaders: Vec<(String, String, u32)>,
     }
 
     impl wayland_server::GlobalDispatch<s_wl_compositor::WlCompositor, ()> for Server {
@@ -182,7 +192,7 @@ mod materials {
 
     impl wayland_server::Dispatch<s_manager::LimenMaterialManagerV1, ()> for Server {
         fn request(
-            _: &mut Self,
+            state: &mut Self,
             _: &wayland_server::Client,
             _: &s_manager::LimenMaterialManagerV1,
             request: s_manager::Request,
@@ -193,6 +203,29 @@ mod materials {
             match request {
                 s_manager::Request::GetSurfaceMaterials { id, surface: _ } => {
                     init.init(id, ());
+                }
+                s_manager::Request::CreateShader {
+                    id,
+                    name,
+                    source,
+                    size,
+                    flags,
+                } => {
+                    use std::io::Read;
+                    let shader = init.init(id, state.shaders.len() as u32);
+                    let mut text = String::new();
+                    std::fs::File::from(source)
+                        .take(u64::from(size))
+                        .read_to_string(&mut text)
+                        .unwrap();
+                    // A double: anything with the function is fine.
+                    if text.contains("fn material(") {
+                        shader.ready();
+                    } else {
+                        shader.failed("no `fn material`".into());
+                    }
+                    let flags = flags.into_result().map_or(0, |f| f.bits());
+                    state.shaders.push((name, text, flags));
                 }
                 s_manager::Request::Destroy => {}
                 _ => unreachable!(),
@@ -240,6 +273,23 @@ mod materials {
         ) {
             match request {
                 s_group::Request::Destroy => {}
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    impl wayland_server::Dispatch<s_shader::LimenMaterialShaderV1, u32> for Server {
+        fn request(
+            _: &mut Self,
+            _: &wayland_server::Client,
+            _: &s_shader::LimenMaterialShaderV1,
+            request: s_shader::Request,
+            _: &u32,
+            _: &wayland_server::DisplayHandle,
+            _: &mut wayland_server::DataInit<'_, Self>,
+        ) {
+            match request {
+                s_shader::Request::Destroy => {}
                 _ => unreachable!(),
             }
         }
@@ -298,6 +348,21 @@ mod materials {
                 s_region::Request::SetLuminanceRange { floor, ceiling } => {
                     region.luminance_range = (floor, ceiling);
                 }
+                s_region::Request::SetShader { shader } => {
+                    region.shader = shader.map(|s| *s.data::<u32>().unwrap());
+                }
+                s_region::Request::SetParameter { index, x, y, z, w } => {
+                    region.parameters.push((index, [x, y, z, w], false));
+                }
+                s_region::Request::SetParameterColour {
+                    index,
+                    red,
+                    green,
+                    blue,
+                    alpha,
+                } => {
+                    region.parameters.push((index, [red, green, blue, alpha], true));
+                }
                 s_region::Request::Destroy => {}
                 _ => unreachable!(),
             }
@@ -309,6 +374,9 @@ mod materials {
         contrast: Option<(c_manager::Contrast, [u32; 3])>,
         /// The capabilities events, in order.
         capabilities: Vec<c_manager::Capabilities>,
+        /// What the shaders heard, by the number given at creation: `None`
+        /// for ready, the message for failed (version 5).
+        shaders: Vec<(u32, Option<String>)>,
     }
 
     impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Client {
@@ -355,6 +423,118 @@ mod materials {
     wayland_client::delegate_noop!(Client: LimenSurfaceMaterialsV1);
     wayland_client::delegate_noop!(Client: LimenMaterialRegionV1);
     wayland_client::delegate_noop!(Client: LimenMaterialGroupV1);
+
+    impl Dispatch<LimenMaterialShaderV1, u32> for Client {
+        fn event(
+            state: &mut Self,
+            _: &LimenMaterialShaderV1,
+            event: c_shader::Event,
+            number: &u32,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                c_shader::Event::Ready => state.shaders.push((*number, None)),
+                c_shader::Event::Failed { message } => state.shaders.push((*number, Some(message))),
+                _ => {}
+            }
+        }
+    }
+
+    /// A file holding `text`, opened for reading, as a client hands a
+    /// source over.
+    fn source_file(name: &str, text: &str) -> std::fs::File {
+        let path = std::env::temp_dir().join(format!("limen-protocols-{}-{name}", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        file
+    }
+
+    /// Version 5: shaders made from a file descriptor, answered with ready
+    /// or failed, and a region drawn with one, with its parameters.
+    #[test]
+    fn a_shader_reaches_the_server() {
+        use std::os::fd::AsFd;
+
+        let (client_socket, server_socket) = UnixStream::pair().unwrap();
+        let server = TestServer::start(
+            Server::default(),
+            |handle| {
+                handle.create_global::<Server, s_wl_compositor::WlCompositor, ()>(6, ());
+                handle.create_global::<Server, s_manager::LimenMaterialManagerV1, ()>(
+                    limen_protocols::materials::VERSION,
+                    (),
+                );
+            },
+            vec![server_socket],
+        );
+
+        let conn = Connection::from_socket(client_socket).unwrap();
+        let (globals, mut queue) = wayland_client::globals::registry_queue_init::<Client>(&conn).unwrap();
+        let qh = queue.handle();
+        let mut client = Client::default();
+
+        let compositor: wl_compositor::WlCompositor = globals.bind(&qh, 1..=6, ()).unwrap();
+        let manager: LimenMaterialManagerV1 = globals.bind(&qh, 1..=5, ()).unwrap();
+        assert_eq!(manager.version(), 5);
+        let good = "fn material(m: MaterialIn) -> vec4<f32> {\n    return backdrop(m.position);\n}\n";
+        // Only `size` bytes are the source: what follows is not read.
+        let padded = format!("{good}garbage");
+        let file = source_file("good", &padded);
+        let shader = manager.create_shader(
+            "invert.wgsl".into(),
+            file.as_fd(),
+            good.len() as u32,
+            c_manager::ShaderFlags::Animated | c_manager::ShaderFlags::Pointer,
+            &qh,
+            0,
+        );
+        let file = source_file("bad", "fn shade() {}");
+        let _bad = manager.create_shader(
+            "bad.wgsl".into(),
+            file.as_fd(),
+            13,
+            c_manager::ShaderFlags::None,
+            &qh,
+            1,
+        );
+        let surface = compositor.create_surface(&qh, ());
+        let materials = manager.get_surface_materials(&surface, &qh, ());
+        let region = materials.get_region(&qh, ());
+        region.set_rounded_rect(0.0, 0.0, 100.0, 50.0, 8.0, 8.0, 8.0, 8.0);
+        region.set_shader(Some(&shader));
+        region.set_parameter(7, 0.25f32.to_bits(), (-3.5f32).to_bits(), 1e7f32.to_bits(), 0);
+        region.set_parameter_colour(0, 0xffff_ffff, 0x8000_0000, 0, 0x4000_0000);
+        surface.commit();
+        queue.roundtrip(&mut client).unwrap();
+        queue.roundtrip(&mut client).unwrap();
+
+        client.shaders.sort_by_key(|s| s.0);
+        assert_eq!(
+            client.shaders,
+            vec![(0, None), (1, Some("no `fn material`".to_owned()))]
+        );
+
+        let server = server.finish();
+        assert_eq!(
+            server.shaders,
+            vec![
+                ("invert.wgsl".to_owned(), good.to_owned(), 3),
+                ("bad.wgsl".to_owned(), "fn shade() {}".to_owned(), 0),
+            ]
+        );
+        assert_eq!(server.committed.len(), 1);
+        let committed = &server.committed[0];
+        assert_eq!(committed.shader, Some(0));
+        assert_eq!(
+            committed.parameters,
+            vec![
+                (7, [0.25f32.to_bits(), (-3.5f32).to_bits(), 1e7f32.to_bits(), 0], false),
+                (0, [0xffff_ffff, 0x8000_0000, 0, 0x4000_0000], true),
+            ]
+        );
+    }
 
     #[test]
     fn one_region_reaches_the_server() {
@@ -411,6 +591,8 @@ mod materials {
                 saturation: (1.25, 0.5),
                 luminance_range: (0x1000_0000, 0x7705_4d63),
                 group: None,
+                shader: None,
+                parameters: Vec::new(),
             }]
         );
     }

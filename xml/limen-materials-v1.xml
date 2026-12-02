@@ -43,15 +43,21 @@
     Region state is double-buffered and applied on wl_surface.commit, like the
     surface's other state.
 
+    From version 5, a region can be drawn by a shader the client supplies
+    (limen_material_shader_v1) instead of the built-in material: a WGSL
+    function the compositor runs with what is behind the surface, for
+    effects the built-in parameters cannot give.
+
     Version 3 adds the backdrop's tone (set_saturation,
-    set_luminance_range); version 4 adds groups. Each version only adds.
+    set_luminance_range); version 4 adds groups; version 5 adds material
+    shaders. Each version only adds.
 
     The key words "must", "must not", "required", "shall", "shall not",
     "should", "should not", "recommended", "may", and "optional" in this
     document are to be interpreted as described in IETF RFC 2119.
   </description>
 
-  <interface name="limen_material_manager_v1" version="4">
+  <interface name="limen_material_manager_v1" version="5">
     <description summary="material global">
       The global through which clients attach materials to their surfaces. Any
       client may bind it.
@@ -142,9 +148,108 @@
       <arg name="capabilities" type="uint" enum="capabilities"
         summary="the features the compositor has"/>
     </event>
+
+    <!-- Version 5: material shaders. -->
+
+    <enum name="shader_flags" bitfield="true" since="5">
+      <description summary="what a material shader reads besides the backdrop">
+        What a shader needs that costs frames. A shader without a flag
+        reads a time of 0 and no pointer, and never causes a frame by
+        itself.
+      </description>
+      <entry name="none" value="0" summary="neither"/>
+      <entry name="animated" value="1"
+        summary="it reads the time: frames keep coming while it is shown"/>
+      <entry name="pointer" value="2"
+        summary="it reads the pointer: a frame when the pointer moves"/>
+    </enum>
+
+    <request name="create_shader" since="5">
+      <description summary="make a material shader from WGSL source">
+        Make a shader that regions can be drawn with
+        (limen_material_region_v1.set_shader). The source is WGSL text, read
+        by the compositor from the given file descriptor: size bytes from
+        its start (a memfd, or any file). It must be UTF-8 and the
+        compositor may refuse more than it accepts (limen: 64 KiB). name is
+        what the client calls the shader (a file name, for example); it is
+        used in messages only.
+
+        The source declares one function, fn material(m: MaterialIn) returning
+        a vec4 of f32, and the compositor supplies MaterialIn,
+        backdrop, backdrop_blur and material_param; the interface is set
+        out in limen-protocols' docs/material-shaders.md, and as text in
+        the crate. The function returns a colour in linear light with
+        premultiplied alpha for each pixel of a region's box.
+
+        It may also declare fn material_outline(p: vec2 of f32) returning an
+        f32: the region's outline, as a signed distance in logical pixels
+        (negative inside) at a point of the region's box. The compositor
+        then cuts, antialiases and lights the region along that outline
+        instead of its rounded rectangle, which only gives the box the
+        outline is evaluated in (its radii are not used): glass of any
+        shape, such as many shapes melted into one.
+
+        The compositor answers with exactly one of the shader's ready or
+        failed events. It may refuse any client (limen refuses clients in
+        a sandbox, those that connected through a security context), too
+        many shaders of one client, a source it cannot read or check, and
+        says why in failed; that is never a protocol error. The file
+        descriptor is the compositor's to close.
+      </description>
+      <arg name="id" type="new_id" interface="limen_material_shader_v1"
+        summary="the new shader"/>
+      <arg name="name" type="string" summary="the shader's name, for messages"/>
+      <arg name="source" type="fd" summary="the WGSL source"/>
+      <arg name="size" type="uint" summary="the source's length in bytes"/>
+      <arg name="flags" type="uint" enum="shader_flags"
+        summary="what it reads besides the backdrop"/>
+    </request>
   </interface>
 
-  <interface name="limen_surface_materials_v1" version="4">
+  <interface name="limen_material_shader_v1" version="5">
+    <description summary="a client's material shader">
+      A WGSL function the compositor draws regions with, made by
+      limen_material_manager_v1.create_shader. It belongs to the client that
+      made it.
+
+      Destroying it, or the client going away, ends it: regions that use it
+      are drawn with their built-in material from the next frame the
+      compositor draws, without waiting for a commit. A client stops using
+      a shader in a commit before it destroys it.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the shader">
+        Destroy the shader. Regions that use it are drawn with their
+        built-in material from then on.
+      </description>
+    </request>
+
+    <event name="ready">
+      <description summary="the shader is usable">
+        The shader was checked and compiled: regions given it are drawn with
+        it. Sent at most once, and never after failed.
+      </description>
+    </event>
+
+    <event name="failed">
+      <description summary="the shader is not used">
+        The shader is not used, now or any more: regions given it are drawn
+        with their built-in material. The message says why, with the line
+        and column in the source where there is one.
+
+        Sent instead of ready when the shader cannot be used (the client
+        may not make shaders, too many of them, a source that cannot be
+        read, is too large, does not parse or breaks a rule), or once after
+        ready when the compositor switches it off (frames with it took too
+        long, the GPU refused it, a new GPU refused it). Nothing is sent
+        after it.
+      </description>
+      <arg name="message" type="string" summary="why, for a person"/>
+    </event>
+  </interface>
+
+  <interface name="limen_surface_materials_v1" version="5">
     <description summary="the material regions of one surface">
       The list of material regions of one wl_surface, in drawing order: a
       region created later is drawn above the regions created before it.
@@ -203,7 +308,7 @@
     </request>
   </interface>
 
-  <interface name="limen_material_region_v1" version="4">
+  <interface name="limen_material_region_v1" version="5">
     <description summary="one region with one material">
       A rounded rectangle on a surface and the material drawn in it. Every
       request on this interface is double-buffered: it takes effect with the
@@ -237,6 +342,8 @@
         summary="a parameter outside its valid range"/>
       <entry name="invalid_group" value="2" since="4"
         summary="a group of another limen_surface_materials_v1 object"/>
+      <entry name="invalid_parameter" value="3" since="5"
+        summary="a shader parameter index of 128 or more"/>
     </enum>
 
     <request name="destroy" type="destructor">
@@ -471,9 +578,75 @@
       <arg name="fillet" type="fixed"
         summary="width of the smooth union with the members before it, logical pixels"/>
     </request>
+
+    <!-- Version 5: material shaders. -->
+
+    <request name="set_shader" since="5">
+      <description summary="draw the region with a shader, or with the built-in material">
+        Draw the region with the given shader instead of its built-in
+        material; null (the default) draws the built-in material again.
+
+        The shader runs over the region's box (a group's: the box around
+        its members, see limen_material_group_v1, which is drawn with its
+        first member's shader and parameters), and what it returns is
+        multiplied by the coverage of the region's outline, the region's
+        opacity, the node's opacity and clip, as the built-in material is.
+        It sees what is behind the surface, as the built-in material does.
+
+        The built-in parameters keep their values and their meaning beside
+        it: set_blur is also the largest blur the shader's backdrop_blur
+        gives, and the built-in material with all of them is what the
+        region is drawn with whenever the shader is not used (it failed,
+        was switched off or destroyed), and in lean conditions. In the
+        compositor's high-contrast mode the region is the high-contrast
+        fill, as every region.
+
+        A shader that failed may be given: the region then draws its
+        built-in material.
+      </description>
+      <arg name="shader" type="object" interface="limen_material_shader_v1"
+        allow-null="true" summary="the shader, or null for the built-in material"/>
+    </request>
+
+    <request name="set_parameter" since="5">
+      <description summary="set a shader parameter to four numbers">
+        Set the region's shader parameter number index, which the shader
+        reads as material_param(index) (and the first eight also as
+        m.params[index]), to four numbers. Each is the bit pattern of an
+        IEEE 754 binary32 value (a float). A region has 128 parameters, 0
+        to 127, all (0, 0, 0, 0) at first; they are kept when the shader
+        changes, and cost nothing to change every frame.
+
+        An index of 128 or more is an invalid_parameter protocol error; a
+        value that is not finite (NaN or an infinity) is an invalid_value
+        protocol error.
+      </description>
+      <arg name="index" type="uint" summary="which parameter, 0 to 127"/>
+      <arg name="x" type="uint" summary="x, a binary32 bit pattern"/>
+      <arg name="y" type="uint" summary="y, a binary32 bit pattern"/>
+      <arg name="z" type="uint" summary="z, a binary32 bit pattern"/>
+      <arg name="w" type="uint" summary="w, a binary32 bit pattern"/>
+    </request>
+
+    <request name="set_parameter_colour" since="5">
+      <description summary="set a shader parameter to a colour">
+        Set the region's shader parameter number index to a colour given as
+        the protocol's colours are (sRGB-encoded 32-bit channels, straight
+        alpha, as in set_tint). The shader reads it as it works: in linear
+        light with premultiplied alpha, (r, g, b) decoded and multiplied by
+        a, and a.
+
+        An index of 128 or more is an invalid_parameter protocol error.
+      </description>
+      <arg name="index" type="uint" summary="which parameter, 0 to 127"/>
+      <arg name="red" type="uint" summary="red, 32-bit, sRGB-encoded"/>
+      <arg name="green" type="uint" summary="green, 32-bit, sRGB-encoded"/>
+      <arg name="blue" type="uint" summary="blue, 32-bit, sRGB-encoded"/>
+      <arg name="alpha" type="uint" summary="alpha, 32-bit, straight"/>
+    </request>
   </interface>
 
-  <interface name="limen_material_group_v1" version="4">
+  <interface name="limen_material_group_v1" version="5">
     <description summary="regions of one surface drawn as one piece of glass">
       A group joins regions of one surface into one piece of glass: the
       members' rounded rectangles melt into one outline with concave
