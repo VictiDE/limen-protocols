@@ -187,22 +187,24 @@
         </description>
       </entry>
       <entry name="toplevel_management" value="8"
-        summary="windows served to taskbars, the minimized state">
+        summary="windows served to taskbars, the minimized state, taskbar_request">
         <description summary="windows served to clients with their states">
           The compositor serves the windows to clients as
           wlr-foreign-toplevel-management-unstable-v1 (taskbars, docks):
           title, app id, outputs, parent and states, where activated is
           keyboard focus, maximized and fullscreen are the states of
           limen_window_v1.set_states, and minimized is the minimized bit of
-          set_states, which only this capability allows. What such a client
-          asks of a window reaches the window manager as the events a
-          window's own requests make: maximize_requested,
-          unmaximize_requested, fullscreen_requested,
+          set_states, which only this capability allows.
+
+          What such a client asks of a window (the person's click on a
+          taskbar) reaches the window manager as limen_window_v1.taskbar_request
+          once the window manager enabled this feature with enable_features;
+          until then, as the events a window's own requests make
+          (maximize_requested, unmaximize_requested, fullscreen_requested,
           exit_fullscreen_requested, minimize_requested, and
-          activation_requested (to activate it, and to bring back a window
-          that is minimized); a request to close it is passed to the window
-          as limen_window_v1.close passes it. So the window manager decides
-          as it does for the window's own requests.
+          activation_requested to activate it or bring it back from
+          minimized), and a request to close it is passed to the window as
+          limen_window_v1.close passes it.
         </description>
       </entry>
       <entry name="output_details" value="16"
@@ -211,8 +213,9 @@
           The compositor can tell each output's transform, current mode and
           the modes the monitor offers (limen_output_v1.transform, mode and
           modes), once the window manager asked for them with
-          enable_features. Without this bit the compositor does not know
-          enable_features: a window manager must not make it.
+          enable_features. Without this bit (or toplevel_management) the
+          compositor does not know enable_features: a window manager must
+          not make it.
         </description>
       </entry>
     </enum>
@@ -436,15 +439,17 @@
         The window manager understands the events of these optional
         features, which are sent only after this request (a window manager
         built before a feature was added would not know its events). Of the
-        capabilities, only output_details needs it: from then on each
+        capabilities, two need it. output_details: from then on each
         output's transform, mode and modes events are sent, at once for the
         outputs there are (before the next update_start, which they start)
-        and with every change. Bits the compositor does not have, and bits
-        of features that need no enabling, are ignored. Each request adds to
-        the features enabled before.
+        and with every change. toplevel_management: from then on what
+        taskbars ask of a window comes as limen_window_v1.taskbar_request.
+        Bits the compositor does not have, and bits of features that need
+        no enabling, are ignored. Each request adds to the features enabled
+        before.
 
-        Only allowed if the compositor's capabilities have output_details.
-        May be made at any time.
+        Only allowed if the compositor's capabilities have output_details or
+        toplevel_management. May be made at any time.
       </description>
       <arg name="features" type="uint" enum="capabilities"
         summary="the features whose events the window manager wants"/>
@@ -1018,6 +1023,41 @@
       </description>
       <arg name="id" type="new_id" interface="limen_view_v1" summary="the new view"/>
     </request>
+    <!-- Added within the sixth revision behind the toplevel_management
+         capability, sent only after enable_features asked for it: at the
+         end of the interface, so the opcodes of the messages before keep
+         their numbers. -->
+
+    <enum name="taskbar_request">
+      <description summary="what a taskbar asks of a window">
+        The requests of wlr-foreign-toplevel-management-unstable-v1's
+        zwlr_foreign_toplevel_handle_v1, by what the person wants done.
+      </description>
+      <entry name="activate" value="1" summary="show it and give it focus"/>
+      <entry name="close" value="2" summary="close it"/>
+      <entry name="minimize" value="3" summary="minimize it"/>
+      <entry name="unminimize" value="4" summary="bring it back from minimized"/>
+      <entry name="maximize" value="5" summary="maximize it"/>
+      <entry name="unmaximize" value="6" summary="stop maximizing it"/>
+      <entry name="fullscreen" value="7" summary="make it fullscreen"/>
+      <entry name="unfullscreen" value="8" summary="make it leave fullscreen"/>
+    </enum>
+
+    <event name="taskbar_request">
+      <description summary="a taskbar asks something of the window">
+        A client that lists the windows (a taskbar, a dock) asked this of
+        the window on the person's behalf. The window manager does what its
+        own bindings do for it, by its own rules, or nothing; the
+        compositor changes nothing by itself (not even for close, which the
+        window manager passes on with close). output is the output a
+        fullscreen request names, or null. Sent before an update_start, and
+        it starts one; only after enable_features enabled
+        toplevel_management.
+      </description>
+      <arg name="request" type="uint" enum="taskbar_request" summary="what is asked"/>
+      <arg name="output" type="object" interface="limen_output_v1" allow-null="true"
+        summary="the output named for fullscreen, or null"/>
+    </event>
   </interface>
 
   <interface name="limen_node_v1" version="6">
