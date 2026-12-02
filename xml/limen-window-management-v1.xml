@@ -1023,6 +1023,7 @@
       </description>
       <arg name="id" type="new_id" interface="limen_view_v1" summary="the new view"/>
     </request>
+
     <!-- Added within the sixth revision behind the toplevel_management
          capability, sent only after enable_features asked for it: at the
          end of the interface, so the opcodes of the messages before keep
