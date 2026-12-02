@@ -14,9 +14,10 @@ limen-protocols/
   xml/
     limen-window-management-v1.xml
     limen-materials-v1.xml
+    limen-pointer-position-v1.xml
                          limen-capture-v1.xml comes later
   src/
-    lib.rs               generated bindings, `window_management` and `materials`
+    lib.rs               generated bindings, `window_management`, `materials` and `pointer_position`
   docs/
     architecture.md
     window-management.md the model in prose: sequences, ownership, errors, what is deferred
@@ -33,7 +34,8 @@ limen-protocols/
 
 - `limen_protocols::window_management::{client, server}`
 - `limen_protocols::materials::{client, server}`
-- `limen_protocols::xml::{WINDOW_MANAGEMENT_V1, MATERIALS_V1}`: the XML as strings.
+- `limen_protocols::pointer_position::{client, server}`
+- `limen_protocols::xml::{WINDOW_MANAGEMENT_V1, MATERIALS_V1, POINTER_POSITION_V1}`: the XML as strings.
 
 The `client` feature builds on `wayland-client`, `server` on `wayland-server`; both take xdg-shell's `xdg_popup` from `wayland-protocols` (0.32.8 or later, the copy smithay uses). The version floors are the ones smithay 0.7.0 (and wayland-protocols 0.32.8, which smithay requires) declare: `wayland-client` 0.31.10, `wayland-server` 0.31.9, `wayland-backend` 0.3.10, `wayland-scanner` 0.31.6. Cargo then resolves `limen` (with smithay) and `limen-protocols` to one copy of each. `Cargo.lock` is not committed; the applications pin the versions.
 
@@ -57,6 +59,7 @@ Between `limen` and the one window manager. Started from `river-window-managemen
 | `limen_key_binding_v1` | one key binding: enable, disable, switches (while locked, past a shortcuts inhibitor), pressed, released |
 | `limen_pointer_binding_v1` | one pointer binding: enable, disable, pressed, released |
 | `limen_gesture_binding_v1` | one touchpad gesture binding: enable, disable, begin, update, end |
+| `limen_workspace_v1` | a workspace of the WM as bars see it (capability `workspaces`): name, coordinates, states, capabilities, output; what bars ask of it (activate, deactivate, remove, assign). limen serves it as `ext-workspace-v1` |
 
 Rules to keep:
 
@@ -77,6 +80,10 @@ Between `limen` and any client that wants glass under its surface.
 
 Regions are objects rather than one "set the list" request, so parameters can be added later as new requests without changing the existing ones. High contrast is the compositor's switch, not a parameter; the protocol only reports it.
 
+### limen_pointer_position_v1
+
+Between `limen` and trusted clients (never sandboxed ones) that need the pointer anywhere: a shell's wallpaper that follows it, a cursor trail drawn on a surface that takes no input (scaena's `cursor.x`). `limen_pointer_position_manager_v1.get_watch` makes a `limen_pointer_watch_v1`, which hears the outputs of the layout (`output(name, x, y, width, height)` each, then `outputs_done`, again whenever they change) and the pointer's `position(x, y, output, output_x, output_y)`: global and relative to the output it is on, at once and then only when it moved, at most once per frame period of the fastest output (the latest position), nothing while the session is locked. Nothing is sent and nothing is armed while no watch exists or while the pointer rests. Version 1.
+
 ### limen_capture_v1
 
 Between `limen` and `victi-portal`. Lists what can be captured (outputs, windows), and delivers frames as dmabuf with damage. Restricted to the portal. Not written yet.
@@ -90,6 +97,20 @@ From the sixth revision on, the interfaces of `limen_window_management_v1` carry
 ## Changelog
 
 Revisions of the protocols before the first release. Each is incompatible with the one before, at version 1; the applications pin a revision. A new request, event or enum goes next to the messages it belongs with, not at the end of its interface, so the opcodes after it change; that is fine only because no revision promises compatibility with the one before.
+
+### Within the sixth revision: bars, taskbars, output details (2026-12-02); `limen_pointer_position_v1` version 1
+
+From what pleamar shells and ordinary bars need on limen. Compatible: added at the ends of interfaces behind capability bits, so limen and window managers of the sixth revision from before work with these in any pairing.
+
+`limen_window_management_v1`:
+
+- Capabilities `workspaces` (4), `toplevel_management` (8) and `output_details` (16).
+- `limen_window_manager_v1.enable_features(features)`: the WM asks for the events of `toplevel_management` and `output_details`.
+- `limen_window_manager_v1.get_workspace(id, workspace_id)` and the interface `limen_workspace_v1` (requests `destroy`, `set_name`, `set_coordinates`, `set_state`, `set_capabilities`, `set_output`; events `activate_requested`, `deactivate_requested`, `remove_requested`, `assign_requested`), served by the compositor as `ext-workspace-v1`.
+- `limen_window_v1.states.minimized` (128): told to taskbars (`wlr-foreign-toplevel-management`), not to the window; `limen_window_v1.taskbar_request(request, output)` with the enum `taskbar_request`.
+- `limen_output_v1.transform`, `modes` and `mode`.
+
+`limen_pointer_position_v1`, new, version 1: `limen_pointer_position_manager_v1` (`destroy`, `get_watch`) and `limen_pointer_watch_v1` (`destroy`; `output`, `outputs_done`, `position`). For trusted clients only.
 
 ### Materials version 4: groups
 
