@@ -176,10 +176,18 @@
 
         The source declares one function, fn material(m: MaterialIn) returning
         a vec4 of f32, and the compositor supplies MaterialIn,
-        backdrop and backdrop_blur; the interface is set out in
-        limen-protocols' docs/material-shaders.md, and as text in the
-        crate. The function returns a colour in linear light with
+        backdrop, backdrop_blur and material_param; the interface is set
+        out in limen-protocols' docs/material-shaders.md, and as text in
+        the crate. The function returns a colour in linear light with
         premultiplied alpha for each pixel of a region's box.
+
+        It may also declare fn material_outline(p: vec2 of f32) returning an
+        f32: the region's outline, as a signed distance in logical pixels
+        (negative inside) at a point of the region's box. The compositor
+        then cuts, antialiases and lights the region along that outline
+        instead of its rounded rectangle, which only gives the box the
+        outline is evaluated in (its radii are not used): glass of any
+        shape, such as many shapes melted into one.
 
         The compositor answers with exactly one of the shader's ready or
         failed events. It may refuse any client (limen refuses clients in
@@ -335,7 +343,7 @@
       <entry name="invalid_group" value="2" since="4"
         summary="a group of another limen_surface_materials_v1 object"/>
       <entry name="invalid_parameter" value="3" since="5"
-        summary="a shader parameter index of 8 or more"/>
+        summary="a shader parameter index of 128 or more"/>
     </enum>
 
     <request name="destroy" type="destructor">
@@ -603,16 +611,17 @@
     <request name="set_parameter" since="5">
       <description summary="set a shader parameter to four numbers">
         Set the region's shader parameter number index, which the shader
-        reads as m.params[index], to four numbers. Each is the bit pattern
-        of an IEEE 754 binary32 value (a float). A region has 8
-        parameters, 0 to 7, all (0, 0, 0, 0) at first; they are kept when
-        the shader changes, and cost nothing to change every frame.
+        reads as material_param(index) (and the first eight also as
+        m.params[index]), to four numbers. Each is the bit pattern of an
+        IEEE 754 binary32 value (a float). A region has 128 parameters, 0
+        to 127, all (0, 0, 0, 0) at first; they are kept when the shader
+        changes, and cost nothing to change every frame.
 
-        An index of 8 or more is an invalid_parameter protocol error; a
+        An index of 128 or more is an invalid_parameter protocol error; a
         value that is not finite (NaN or an infinity) is an invalid_value
         protocol error.
       </description>
-      <arg name="index" type="uint" summary="which parameter, 0 to 7"/>
+      <arg name="index" type="uint" summary="which parameter, 0 to 127"/>
       <arg name="x" type="uint" summary="x, a binary32 bit pattern"/>
       <arg name="y" type="uint" summary="y, a binary32 bit pattern"/>
       <arg name="z" type="uint" summary="z, a binary32 bit pattern"/>
@@ -627,9 +636,9 @@
         light with premultiplied alpha, (r, g, b) decoded and multiplied by
         a, and a.
 
-        An index of 8 or more is an invalid_parameter protocol error.
+        An index of 128 or more is an invalid_parameter protocol error.
       </description>
-      <arg name="index" type="uint" summary="which parameter, 0 to 7"/>
+      <arg name="index" type="uint" summary="which parameter, 0 to 127"/>
       <arg name="red" type="uint" summary="red, 32-bit, sRGB-encoded"/>
       <arg name="green" type="uint" summary="green, 32-bit, sRGB-encoded"/>
       <arg name="blue" type="uint" summary="blue, 32-bit, sRGB-encoded"/>

@@ -125,8 +125,17 @@ pub mod materials {
     /// the same declarations the compositor wraps it with.
     pub mod shader {
         /// How many `vec4<f32>` parameters a region has
-        /// (`limen_material_region_v1.set_parameter`).
-        pub const PARAMETERS: usize = 8;
+        /// (`limen_material_region_v1.set_parameter`): the first eight are
+        /// `MaterialIn::params`, every one `material_param(i)`.
+        pub const PARAMETERS: usize = 128;
+
+        /// How many of them come in `MaterialIn::params`.
+        pub const IN_PARAMS: usize = 8;
+
+        /// The outline a shader may supply: when it declares this function,
+        /// the region's shape is it, inside the region's box
+        /// (`docs/material-shaders.md`, "A shader's own outline").
+        pub const OUTLINE: &str = "fn material_outline(p: vec2<f32>) -> f32";
 
         /// The largest source limen accepts, in bytes.
         pub const MAX_SOURCE: usize = 64 * 1024;
@@ -156,6 +165,7 @@ struct MaterialIn {
     params: array<vec4<f32>, 8>,
 }
 const MATERIAL_REDUCED_MOTION: u32 = 1u;
+const MATERIAL_PARAMETERS: u32 = 128u;
 "#;
 
         /// Stand-ins for the functions the compositor supplies, to check a
@@ -167,11 +177,21 @@ fn backdrop(at: vec2<f32>) -> vec4<f32> {
 fn backdrop_blur(at: vec2<f32>, sigma: f32) -> vec4<f32> {
     return vec4<f32>(at, sigma, 1.0);
 }
+fn material_param(i: u32) -> vec4<f32> {
+    return vec4<f32>(f32(i));
+}
 "#;
 
         /// Names a shader may not declare: the interface's, and every name
         /// starting with `limen_`.
-        pub const RESERVED: [&str; 4] = ["MaterialIn", "backdrop", "backdrop_blur", "MATERIAL_REDUCED_MOTION"];
+        pub const RESERVED: [&str; 6] = [
+            "MaterialIn",
+            "backdrop",
+            "backdrop_blur",
+            "material_param",
+            "MATERIAL_REDUCED_MOTION",
+            "MATERIAL_PARAMETERS",
+        ];
     }
 
     limen_protocol!("xml/limen-materials-v1.xml");

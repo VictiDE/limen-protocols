@@ -73,7 +73,10 @@ limen_material_region_v1
   the rest, the look the region falls back to whenever the shader is not
   used. A shader made by another `limen_material_manager_v1` of the same
   client is fine; objects of other clients cannot be named anyway.
-- **Parameters**: eight `vec4<f32>` slots per region, all 0 to begin with,
+- **Parameters**: 128 `vec4<f32>` slots per region (the first eight also
+  in `m.params`, every one through `material_param(i)`: room for a
+  client's own outline data, such as the 44 shapes of a melted bar), all 0
+  to begin with,
   double-buffered, cheap to change every frame (they are copied into a
   uniform buffer; nothing is compiled again). `set_parameter` takes the
   four values as IEEE 754 binary32 bit patterns (a `wl_fixed` steps by
@@ -81,7 +84,7 @@ limen_material_region_v1
   need floats). `set_parameter_colour` takes a colour as the protocol's
   colours are given (sRGB-encoded 32-bit channels, straight alpha) and
   hands the shader linear light with premultiplied alpha, which is what it
-  works in. An index of 8 or more is `invalid_parameter`; a value that is
+  works in. An index of 128 or more is `invalid_parameter`; a value that is
   not finite (NaN, ±∞) is `invalid_value`. Names are the client's
   business: the shader reads slot `i`, and a toolkit maps its names to
   slots (scaena does, in the order a material declares them).
@@ -126,7 +129,8 @@ For everyone, whatever their trust:
 |---|---|---|
 | source size | 64 KiB, UTF-8 | `failed` |
 | live shader objects per client | 16 | `failed` for the 17th |
-| parameters | 8 × `vec4<f32>` per region | `invalid_parameter` |
+| parameters | 128 × `vec4<f32>` per region | `invalid_parameter` |
+| a shader's own outline | evaluated once per pixel; its loops count against the same limits; it may not read the backdrop | `failed` |
 | `backdrop` and `backdrop_blur` calls | 16 per invocation, counted statically (a call inside a loop counts as many times as the loop runs; through helper functions too) | `failed` |
 | loops | only `for` loops with a counter set to a constant, compared with a constant, stepped by a constant and not written inside the loop; at most 64 iterations each and 256 nested | `failed` (`loop`, `while`, and `for` loops limen cannot count) |
 | recursion | WGSL has none; naga's front end refuses a function that calls itself, directly or not | `failed` |
@@ -138,8 +142,10 @@ What these do not catch, and what is left to the watchdog: arithmetic cost
 256 steps doing a lot each), a region covering a 4K screen, a driver that
 compiles or runs something slowly. The watchdog acts only after frames were
 slow: up to three slow frames are seen, and a single frame that never ends
-is the GPU's to cut (a reset, which limen survives as device loss: shaders
-drawn in the lost frame are switched off as the likely cause).
+is the GPU's to cut (a reset, which limen survives as device loss: a
+shader drawn in the last frame before a second loss is switched off as the
+likely cause; the first is forgiven, as a suspend or a driver's reset
+loses the device too).
 
 ## The shader
 
@@ -165,12 +171,39 @@ struct MaterialIn {
     has_pointer: f32,    // 1 when `pointer` holds one (flag set, pointer on this output)
     blur: f32,           // the most `backdrop_blur` blurs, logical px (σ of set_blur)
     flags: u32,          // MATERIAL_REDUCED_MOTION
-    params: array<vec4<f32>, 8>, // the region's parameters
+    params: array<vec4<f32>, 8>, // the region's first eight parameters
 }
 const MATERIAL_REDUCED_MOTION: u32 = 1u;
+const MATERIAL_PARAMETERS: u32 = 128u;
 fn backdrop(at: vec2<f32>) -> vec4<f32>              // what is behind, sharp
 fn backdrop_blur(at: vec2<f32>, sigma: f32) -> vec4<f32> // blurred with σ (logical px)
+fn material_param(i: u32) -> vec4<f32>               // parameter i, 0 to 127 (else 0)
 ```
+
+### A shader's own outline
+
+A shader may also declare
+
+```wgsl
+fn material_outline(p: vec2<f32>) -> f32
+```
+
+the signed distance, in logical pixels and negative inside, from the point
+`p` (in `m.position`'s coordinates) to the outline the region should
+have. The region's rounded rectangle is then only the box it is drawn in
+(its radii are not used), and limen cuts, antialiases and lights the
+region along the shader's outline instead: `m.distance` is
+`material_outline(m.position)` and `m.normal` its gradient (from the
+pixel's neighbours, so the outline is evaluated once a pixel), and the
+antialiased edge is half a pixel of that gradient. Glass of any shape:
+many boxes and ellipses melted with the smooth minimum, drips and necks,
+a lobed drop, a wave along the edge, with the shape's data in the
+parameters. The outline is a distance, not a mask, so refraction, rim
+light and dome effects follow it like the built-in ones follow a rounded
+rectangle; an outline that is not an exact distance (a smooth union is
+not) only bends a little differently, and its edge is still a pixel wide.
+It may not call `backdrop` or `backdrop_blur`, and its loops are held to
+the same limits as `material`'s.
 
 - **Outline.** `distance` and `normal` are the ones limen's own glass
   bends and lights with: of the rounded rectangle, or of a group's
@@ -263,8 +296,8 @@ without limen's help. It is one of the shaders the tests compile.
   its opaque buffer, hidden; a shader region anywhere above it composes
   the frame.
 - **Device loss**: the pipelines are made again on the new device from the
-  checked sources; a shader the new device refuses is switched off
-  (`failed`).
+  checked sources; a shader the new device refuses, or one drawn in the
+  last frame before a second loss, is switched off (`failed`).
 - **Privacy.** The shader's result goes to the screen only; no request
   returns it. A capture of an output (a screenshot the user allowed) shows
   it like everything on the screen. A capture of one window
@@ -324,6 +357,12 @@ and differences:
   colours itself, to linear premultiplied floats), so
   `set_parameter_colour` is exercised by limen's tests and the protocol's
   round trip, not by scaena.
+- **After the first build**, from what the Vitreus shell draws
+  (a bar of 44 melted
+  boxes and ellipses, lobed drops, rims that bulge): a shader's own
+  outline (`material_outline`, "A shader's own outline" above) and 128
+  parameters instead of 8 (`material_param`), room for the outline's data.
+  Both are part of version 5 (nothing was released in between).
 - **What a scene's material may not read**: nothing beyond the interface;
   scaena checks a material against `INTERFACE` and `CHECK_STUBS` when the
   scene is read, limen adds the loop and backdrop-read limits when it is
