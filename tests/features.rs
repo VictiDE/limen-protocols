@@ -50,12 +50,12 @@ fn generated_types_exist() {
 
     use materials::client::limen_material_manager_v1::LimenMaterialManagerV1 as ClientMaterials;
     use materials::server::limen_material_region_v1::LimenMaterialRegionV1 as ServerRegion;
-    use window_management::client::limen_node_v1::LimenNodeV1 as ClientNode;
     use pointer_position::client::limen_pointer_watch_v1::LimenPointerWatchV1 as ClientWatch;
     use pointer_position::server::limen_pointer_position_manager_v1::LimenPointerPositionManagerV1 as ServerPointerManager;
+    use window_management::client::limen_node_v1::LimenNodeV1 as ClientNode;
     use window_management::server::limen_view_v1::LimenViewV1 as ServerView;
-    use window_management::server::limen_workspace_v1::LimenWorkspaceV1 as ServerWorkspace;
     use window_management::server::limen_window_manager_v1::LimenWindowManagerV1 as ServerManager;
+    use window_management::server::limen_workspace_v1::LimenWorkspaceV1 as ServerWorkspace;
 
     assert_eq!(interface_name::<ClientMaterials>(), "limen_material_manager_v1");
     assert_eq!(interface_name::<ClientNode>(), "limen_node_v1");
@@ -64,5 +64,8 @@ fn generated_types_exist() {
     assert_eq!(resource_name::<ServerView>(), "limen_view_v1");
     assert_eq!(resource_name::<ServerWorkspace>(), "limen_workspace_v1");
     assert_eq!(interface_name::<ClientWatch>(), "limen_pointer_watch_v1");
-    assert_eq!(resource_name::<ServerPointerManager>(), "limen_pointer_position_manager_v1");
+    assert_eq!(
+        resource_name::<ServerPointerManager>(),
+        "limen_pointer_position_manager_v1"
+    );
 }
