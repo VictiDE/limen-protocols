@@ -258,8 +258,10 @@ without limen's help. It is one of the shaders the tests compile.
 - **High contrast** replaces every region, shader or not, with the
   high-contrast fill. **Lean mode** (the card short of memory) draws every
   region, shader or not, as its tint without capture.
-- **Direct scan-out** is not used on an output while a surface on it has
-  material regions (as for built-in glass).
+- **Direct scan-out** follows the built-in glass's rule: only a surface
+  with nothing drawn over it is scanned out, and its own regions are under
+  its opaque buffer, hidden; a shader region anywhere above it composes
+  the frame.
 - **Device loss**: the pipelines are made again on the new device from the
   checked sources; a shader the new device refuses is switched off
   (`failed`).
