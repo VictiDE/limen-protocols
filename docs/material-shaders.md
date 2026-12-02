@@ -295,4 +295,36 @@ without limen's help. It is one of the shaders the tests compile.
 
 ## Built
 
-(Filled in when the code is done.)
+The design above, in limen (`docs/material-shaders.md` there), scaena
+(`material`, `victi/materials.md`) and a demo and end-to-end check in
+victi-shell (`tests/e2e/materials.scn`, `run.py --materials`). Details
+and differences:
+
+- **The source must be a regular file** (a memfd is one): limen reads it
+  at offset 0 without waiting on anything the client controls; a pipe or a
+  socket is answered `failed`. Not in the first draft: a pipe whose writer
+  stays open would have stalled the compositor.
+- **Failed objects count** toward a client's 16 while they live, so a
+  client cannot make an endless stream of sources for limen to parse.
+- **Reporting** uses the animation shaders' own status file,
+  `<socket>.shaders`, with a line `material error MESSAGE` for the latest
+  shader refused or switched off; victi-settings already shows every
+  `error` line of it ("The material shader is not used: …"). The log has
+  one error line per source.
+- **The withheld name** for tests is `limen_material_shader_v1`
+  (`test-withhold-global`); the real rule is the security context.
+- **The watchdog**: the budget is 6 ms of GPU time per shader per frame,
+  measured with timestamp writes around each shader region's own render
+  pass, read back without waiting; 3 frames over it among the shader's last
+  10 switch it off. On lavapipe the deliberately heavy test shader (16 × 16
+  nested steps of transcendentals over 700 × 350 px) took 36 to 90 ms a
+  frame and was switched off after its third; an inverting one over
+  200 × 200 px took about 0.2 ms.
+- **scaena** sends every parameter with `set_parameter` (it decodes
+  colours itself, to linear premultiplied floats), so
+  `set_parameter_colour` is exercised by limen's tests and the protocol's
+  round trip, not by scaena.
+- **What a scene's material may not read**: nothing beyond the interface;
+  scaena checks a material against `INTERFACE` and `CHECK_STUBS` when the
+  scene is read, limen adds the loop and backdrop-read limits when it is
+  made, and its answer (`failed: …`) is printed by scaena.
