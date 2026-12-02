@@ -103,19 +103,76 @@ pub mod window_management {
 /// `limen_materials_v1`: compositor-drawn materials (glass) under surfaces.
 ///
 /// Interfaces: `limen_material_manager_v1` (the global),
-/// `limen_surface_materials_v1`, `limen_material_region_v1` and
-/// `limen_material_group_v1`.
+/// `limen_surface_materials_v1`, `limen_material_region_v1`,
+/// `limen_material_group_v1` and `limen_material_shader_v1`.
 ///
-/// See `docs/materials.md` for the model in prose.
+/// See `docs/materials.md` for the model in prose, and
+/// `docs/material-shaders.md` for the shaders of version 5.
 pub mod materials {
     /// The version of `limen_material_manager_v1` (and of the other
     /// interfaces) these bindings speak. Version 2 (the sixth revision of
     /// the protocols) adds `capabilities`; version 3 adds the backdrop's
     /// tone on a region (`set_saturation`, `set_luminance_range`); version 4
     /// adds groups (`limen_material_group_v1`), regions drawn as one piece
-    /// of glass. Each version only adds, so a client that binds a lower one
-    /// works as before.
-    pub const VERSION: u32 = 4;
+    /// of glass; version 5 adds material shaders
+    /// (`limen_material_shader_v1`), a client's WGSL drawn in a region.
+    /// Each version only adds, so a client that binds a lower one works as
+    /// before.
+    pub const VERSION: u32 = 5;
+
+    /// The shader interface of version 5 (`docs/material-shaders.md`, "The
+    /// shader"), as WGSL text, so that a client checks what it sends with
+    /// the same declarations the compositor wraps it with.
+    pub mod shader {
+        /// How many `vec4<f32>` parameters a region has
+        /// (`limen_material_region_v1.set_parameter`).
+        pub const PARAMETERS: usize = 8;
+
+        /// The largest source limen accepts, in bytes.
+        pub const MAX_SOURCE: usize = 64 * 1024;
+
+        /// The function a shader declares.
+        pub const FUNCTION: &str = "fn material(m: MaterialIn) -> vec4<f32>";
+
+        /// Bits of `MaterialIn::flags`: the session's reduced motion (the
+        /// time stands at 0).
+        pub const REDUCED_MOTION: u32 = 1;
+
+        /// What a shader is given. The compositor puts it after the
+        /// shader's own code; a shader names none of it itself.
+        pub const INTERFACE: &str = r#"
+struct MaterialIn {
+    position: vec2<f32>,
+    uv: vec2<f32>,
+    size: vec2<f32>,
+    distance: f32,
+    normal: vec2<f32>,
+    scale: f32,
+    time: f32,
+    pointer: vec2<f32>,
+    has_pointer: f32,
+    blur: f32,
+    flags: u32,
+    params: array<vec4<f32>, 8>,
+}
+const MATERIAL_REDUCED_MOTION: u32 = 1u;
+"#;
+
+        /// Stand-ins for the functions the compositor supplies, to check a
+        /// shader alone (with [`INTERFACE`]): they read nothing.
+        pub const CHECK_STUBS: &str = r#"
+fn backdrop(at: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>(at, 0.0, 1.0);
+}
+fn backdrop_blur(at: vec2<f32>, sigma: f32) -> vec4<f32> {
+    return vec4<f32>(at, sigma, 1.0);
+}
+"#;
+
+        /// Names a shader may not declare: the interface's, and every name
+        /// starting with `limen_`.
+        pub const RESERVED: [&str; 4] = ["MaterialIn", "backdrop", "backdrop_blur", "MATERIAL_REDUCED_MOTION"];
+    }
 
     limen_protocol!("xml/limen-materials-v1.xml");
 }

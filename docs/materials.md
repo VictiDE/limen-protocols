@@ -8,10 +8,11 @@ Why the compositor draws it: only the compositor knows what is behind a surface 
 
 | Interface | Requests | Events |
 |---|---|---|
-| `limen_material_manager_v1` (global) | `destroy`, `get_surface_materials` | `capabilities` (version 2), `contrast` |
+| `limen_material_manager_v1` (global) | `destroy`, `get_surface_materials`, `create_shader` (version 5) | `capabilities` (version 2), `contrast` |
 | `limen_surface_materials_v1` (one per wl_surface) | `destroy`, `get_region`, `get_group` (version 4) | — |
-| `limen_material_region_v1` (one per region) | `destroy`, `set_rounded_rect`, `set_opacity`, `set_blur`, `set_refraction`, `set_frost`, `set_tint`, `set_rim_light`, `set_saturation` and `set_luminance_range` (version 3), `set_group` (version 4) | — |
+| `limen_material_region_v1` (one per region) | `destroy`, `set_rounded_rect`, `set_opacity`, `set_blur`, `set_refraction`, `set_frost`, `set_tint`, `set_rim_light`, `set_saturation` and `set_luminance_range` (version 3), `set_group` (version 4), `set_shader`, `set_parameter`, `set_parameter_colour` (version 5) | — |
 | `limen_material_group_v1` (version 4; regions drawn as one glass) | `destroy` | — |
+| `limen_material_shader_v1` (version 5; a client's shader) | `destroy` | `ready`, `failed` |
 
 ### Versions and capabilities
 
@@ -20,6 +21,8 @@ Version 2 (the sixth revision of the protocols) adds `capabilities(bits)`, sent 
 Version 3 adds the backdrop's tone to a region: `set_saturation` and `set_luminance_range` (see [Backdrop tone](#backdrop-tone-version-3)). They are requests at the end of `limen_material_region_v1`, so no opcode moves. A client tells that the compositor draws them by the version it bound: a manager bound at 3 or later makes regions of version 3, which take them; on an older object the client must not send them (libwayland refuses a request newer than its object). No capability bit is needed for them: a compositor that advertises version 3 draws them. A client that wants them binds `1..=3` and, given 2 or less, falls back (for example to a stronger tint, as before).
 
 Version 4 adds groups ([below](#groups-one-piece-of-glass)): `limen_surface_materials_v1.get_group`, `limen_material_region_v1.set_group` (after version 3's requests at the end of the interface, so no opcode moves) and the `invalid_group` error, and the interface `limen_material_group_v1`. A compositor that advertises 4 has version 3's requests too. A client binds up to the version it knows and uses groups only when the bound version is at least 4; below that it draws the pieces as separate regions or its own way. Older clients and compositors keep working with newer ones.
+
+Version 5 adds material shaders: a client's WGSL function that the compositor draws a region with instead of the built-in material, with the backdrop, eight parameters per region, and the time and pointer when it asks for them. `limen_material_manager_v1.create_shader` makes one from a file descriptor and is answered with `ready` or `failed`; `limen_material_region_v1.set_shader`, `set_parameter` and `set_parameter_colour` (at the end of the interface, no opcode moves) use it. Who may make one, the shader's interface and the limits are on their own page: [material-shaders.md](material-shaders.md). A client uses them only when the bound version is at least 5; below that its regions keep the built-in material, which is also what limen draws whenever a shader is not used.
 
 ## Model
 
@@ -186,6 +189,7 @@ High contrast is the compositor's switch, not a parameter. The manager sends `co
 - Destroying a region removes it on the next commit (and from its group).
 - Destroying a group returns its members to ordinary regions on the next commit.
 - If the wl_surface is destroyed, its materials object, regions and groups become inert; so do the groups of a destroyed materials object.
+- Shader objects (version 5) belong to their client and end with it or with `destroy`; regions that used one draw their built-in material from the next frame.
 - Any client may bind the global. A WM decoration is an ordinary surface of the WM, so the WM can give its frames glass the same way.
 
 ## Errors
@@ -194,13 +198,14 @@ High contrast is the compositor's switch, not a parameter. The manager sends `co
 |---|---|---|
 | manager | `already_exists` | a second materials object for one surface |
 | region | `invalid_shape` | negative width, height or radius |
-| region | `invalid_value` | a parameter outside the ranges above (also a negative fillet) |
+| region | `invalid_value` | a parameter outside the ranges above (also a negative fillet, and a shader parameter that is not finite) |
 | region | `invalid_group` | `set_group` with a group of another materials object (version 4) |
+| region | `invalid_parameter` | `set_parameter` or `set_parameter_colour` with an index of 8 or more (version 5) |
 
 ## Deferred
 
 - Rim light colour and light direction; shadows.
-- Continuous-curvature (squircle) corners and shapes other than rounded rectangles and their groups.
+- Continuous-curvature (squircle) corners and shapes other than rounded rectangles and their groups (a shader of version 5 can draw any shape inside a region, with its own edge).
 - Groups across surfaces (see "Only one surface").
 - Reordering regions without recreating them.
 - Assigning a material to another client's surface (an application window, by WM rule): see the decoration workaround in `window-management.md`.
