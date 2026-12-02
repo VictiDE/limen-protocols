@@ -48,6 +48,14 @@ limen and metator come in one release and are upgraded together; the check is fo
 
 `capabilities(bits)` is the first event after the bind: features a compositor of this revision may or may not have, so a window manager (and, through `limen_material_manager_v1.capabilities`, any client) can use them without risking a protocol error. Unknown bits are ignored. `nested_popups`: an `xdg_popup` may be the parent of another whatever the root of the chain (a toplevel, a layer surface, a decoration or shell surface of the WM), nested grabs included; limen has it. `pointer_regions`: `limen_seat_v1.set_pointer_regions` and `pointer_region` (below); a compositor without the bit does not know the request, so a WM makes it only with the bit (they were added within the sixth revision, as a capability, rather than as a seventh: no version changes; they are the last request and the last event of `limen_seat_v1`, so every other message keeps its opcode, and a WM and a limen of the sixth revision from before work together as they did). It is a window manager's feature and is not told through `limen_material_manager_v1.capabilities`.
 
+Three more were added the same way within the sixth revision (2026-12-02), for bars and taskbars of other projects (waybar, `lswt`, `wlrctl`, pleamar shells) on limen. Each is a window manager's feature, not told to other clients:
+
+- `workspaces`: `limen_window_manager_v1.get_workspace(id, workspace_id)` and `limen_workspace_v1` (below, "Workspaces for bars").
+- `toplevel_management`: limen serves the windows as `wlr-foreign-toplevel-management-unstable-v1`; the `minimized` bit (128) of `limen_window_v1.set_states` tells taskbars a window is minimized (never passed to the window); and, once the WM asked with `enable_features`, a taskbar's requests come as `limen_window_v1.taskbar_request(request, output)` (`activate`, `close`, `minimize`, `unminimize`, `maximize`, `unmaximize`, `fullscreen` with the output it names, `unfullscreen`), which the WM answers as its own bindings would; limen does nothing by itself, not even close. A WM that did not enable it hears them as its windows' own requests (`maximize_requested`, …, `activation_requested` for activate and for unminimizing a minimized window), and limen passes `close` to the window.
+- `output_details`: once the WM asked with `enable_features`, each `limen_output_v1` says `transform` (a `wl_output.transform` value), `modes` (every mode the backend offers: width, height, refresh in mHz and flags, int32 each, 1 the preferred one) and `mode` (the current one), at once and on every change, before an `update_start`.
+
+`enable_features(features)` (any time) is the WM's side: events added within a revision go only to a WM that says it knows them, since a WM built before them would read them as a protocol error. Of the three, `toplevel_management` and `output_details` need it; `workspaces` does not (its events go only to the workspace objects the WM made). The new requests and events are at the end of their interfaces, so no opcode moved: limen and metator of 0.2.4 and those of this change work together in any pairing (an older WM never sees the bits it does not know used).
+
 ## The update sequence
 
 There is one kind of sequence, the **update**:
@@ -209,6 +217,17 @@ Besides app id, title, parent, size hints and the decoration hint: `modal` (a mo
 Layer surfaces are arranged by limen itself, by the layer-shell rules. The WM is told what each one is (`namespace`, `output`, `layer`, `keyboard_interactivity`); the namespace is how it tells the bar from other panels, so clients give each kind of layer surface its own namespace and where limen put it (`geometry`, sent again whenever it changes). The WM can override the position with `set_position` (and drop the override with `clear_position`), and hide or show it. A hidden layer surface keeps its exclusive zone. Keyboard focus: `exclusive` surfaces in the top or overlay layer take focus by themselves; `on_demand` surfaces get it through `seat.focus_layer`.
 
 This answers the open question in the architecture: layers are part of this protocol, with limen doing the layer-shell arithmetic, because the WM needs the result (the usable area) but has no reason to reimplement the rules.
+
+## Workspaces for bars
+
+limen keeps no workspaces; the WM does. With the `workspaces` capability it describes each to clients as a `limen_workspace_v1`, which limen serves as an `ext_workspace_handle_v1` of `ext-workspace-v1`, one workspace group per output of the layout:
+
+- `get_workspace(id, workspace_id)`, any time: a new workspace, with the id clients get (`ext_workspace_handle_v1.id`: stable across sessions as far as the WM can tell; empty for none, a temporary workspace). An id already live goes to the later one as none. At most 1024 are shown.
+- Update state: `set_name`, `set_coordinates` (uint32 per dimension), `set_state` (`active`, `urgent`, `hidden`, ext-workspace's values), `set_capabilities` (`activate`, `deactivate`, `remove`, `assign`), `set_output` (the group; null for none). They take effect together at the `update_finish` of their update, and clients get everything that changed then with one `done`. `destroy`: removed at the update's end (at once outside one).
+- Events: `activate_requested`, `deactivate_requested`, `remove_requested`, `assign_requested(output)`: what a client asked and committed, only where the capabilities allow it; one-shots before an `update_start`, which they start.
+- Groups have no capabilities: `create_workspace` is not offered.
+
+What metator sends (names, coordinates, ids, the hidden empty workspace) is metator's `docs/ipc.md`.
 
 ## Seats, focus and bindings
 
