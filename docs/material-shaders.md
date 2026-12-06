@@ -1,4 +1,4 @@
-# Material shaders (`limen_materials_v1` version 5)
+# Material shaders (`limen_materials_v1` versions 5 and 6)
 
 A client brings its own WGSL function and limen runs it inside its
 compositing pass with the backdrop, as it runs its built-in glass. That is
@@ -129,7 +129,7 @@ For everyone, whatever their trust:
 |---|---|---|
 | source size | 64 KiB, UTF-8 | `failed` |
 | live shader objects per client | 16 | `failed` for the 17th |
-| parameters | 128 × `vec4<f32>` per region | `invalid_parameter` |
+| parameters | 128 × `vec4<f32>` per region (version 6: 256) | `invalid_parameter` |
 | a shader's own outline | evaluated once per pixel; its loops count against the same limits; it may not read the backdrop | `failed` |
 | `backdrop` and `backdrop_blur` calls | 16 per invocation, counted statically (a call inside a loop counts as many times as the loop runs; through helper functions too) | `failed` |
 | loops | only `for` loops with a counter set to a constant, compared with a constant, stepped by a constant and not written inside the loop; at most 64 iterations each and 256 nested | `failed` (`loop`, `while`, and `for` loops limen cannot count) |
@@ -174,10 +174,11 @@ struct MaterialIn {
     params: array<vec4<f32>, 8>, // the region's first eight parameters
 }
 const MATERIAL_REDUCED_MOTION: u32 = 1u;
-const MATERIAL_PARAMETERS: u32 = 128u;
+const MATERIAL_PARAMETERS: u32 = 256u;               // 128 on a compositor of version 5
 fn backdrop(at: vec2<f32>) -> vec4<f32>              // what is behind, sharp
 fn backdrop_blur(at: vec2<f32>, sigma: f32) -> vec4<f32> // blurred with σ (logical px)
-fn material_param(i: u32) -> vec4<f32>               // parameter i, 0 to 127 (else 0)
+fn material_param(i: u32) -> vec4<f32>               // parameter i, 0 to 255 (else 0)
+fn material_time() -> f32                            // version 6: m.time, also where there is no MaterialIn
 ```
 
 ### A shader's own outline
@@ -232,7 +233,10 @@ the same limits as `material`'s.
   no dither of its own over a shader's result.
 - **Time** is the presentation time of the frame, in seconds since the
   shader object was made. Only with `animated`; with the session's reduced
-  motion it is 0 (frozen) and `flags` has `MATERIAL_REDUCED_MOTION`.
+  motion it is 0 (frozen) and `flags` has `MATERIAL_REDUCED_MOTION`. From
+  version 6, `material_time()` is the same time, readable in
+  `material_outline`, so an outline can move with it; with `paced` it moves
+  in steps (below).
 - **The pointer** is where the seat's pointer is, in the region's
   coordinates, also when it is outside the region; only with `pointer`.
   It is the compositor's pointer: a client sees where the pointer is over
@@ -264,6 +268,61 @@ the blur from `backdrop_blur`, frost's halo, the backdrop's saturation,
 the tint and the rim light, each from a parameter. It is what shows that
 the interface is enough: a client can make a variant of the built-in look
 without limen's help. It is one of the shaders the tests compile.
+
+## Version 6: paced shaders, more parameters
+
+From the Vitreus look (victi-session `docs/look-vitreus.md`):
+its Frame layout ripples the glass along the screen's edges, slowly. An
+animated shader is drawn at the output's refresh rate for as long as it
+is shown, which for a frame round the whole screen is every frame,
+forever; and `material_outline` had no time to ripple with. Version 6
+only adds:
+
+```
+limen_material_manager_v1
+  enum shader_flags: paced 4                                                 since 6
+fn material_time() -> f32                     (the compositor's, from version 6)
+const MATERIAL_FPS: f32 = N;                  (the client's, with paced: 1 to 30)
+limen_material_region_v1.set_parameter / set_parameter_colour: index 0 to 255  (from 6)
+```
+
+- **paced** (only with `animated`): the time the shader reads is the
+  frame's time rounded down to a multiple of 1/N s, N being the source's
+  `MATERIAL_FPS`; the compositor schedules frames for it at most N a
+  second while it is shown, and none while its output is off (powered
+  down), it is behind the lock, off every output or covered by an opaque
+  surface. A frame drawn for another reason (a window moving, an animated
+  window shader, a capture of the screen) sees the same step of the time
+  until the next one, so it repaints nothing of the shader's regions: the
+  region's description is its time, which only changes at a step.
+  `paced` without `animated`, a source without `MATERIAL_FPS` or with N
+  out of 1 to 30 (or not a number): `failed`, never a protocol error.
+  With reduced motion the time stands at 0, as for any animated shader.
+- **`material_time()`**: the time `m.time` holds, callable anywhere, in
+  `material_outline` too. A client sending a shader that reads it to a
+  compositor of version 5 (which has no such function) appends
+  `materials::shader::TIME_STANDS` (it returns 0) and leaves out `paced`:
+  the shader is then still, as version 5 draws it.
+- **256 parameters** a region of version 6 (128 for a region of version
+  5, whose shaders read the others as 0). The uniform slot of a shader
+  region is 4160 bytes instead of 2112 (aligned to 256: 4352 and 2304);
+  nothing else grows. Room for a body of about 120 shapes, or a path of
+  a few hundred points (scaena's packing).
+- **A shader with its own outline that is not used** draws nothing in a
+  region of version 6, instead of the built-in material in the region's
+  box (the box of a frame round the screen is the screen). The client
+  hears `failed` and draws something else; a destroyed shader's regions
+  draw the built-in material, as in version 5.
+
+What it costs, measured in limen (`docs/material-shaders.md` there): one
+timer wake-up per step while a paced shader is shown, none otherwise, and
+the frame of each step.
+
+Rejected: a pace the compositor chooses (`animated` drawn at, say, 30 a
+second): the shader's author knows how slow its motion is, and a time
+in steps keeps every frame of a step identical, so the damage tracker
+does the rest. A pace per region: the time is the shader's, and regions
+of one shader would step apart.
 
 ## The compositor's side, in short
 

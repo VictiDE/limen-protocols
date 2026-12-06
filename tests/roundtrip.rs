@@ -536,6 +536,74 @@ mod materials {
         );
     }
 
+    /// Version 6: the `paced` flag reaches the server with `animated`, and
+    /// a region bound at 6 sets parameters past 127.
+    #[test]
+    fn a_paced_shader_and_parameters_past_127_reach_the_server() {
+        use std::os::fd::AsFd;
+
+        let (client_socket, server_socket) = UnixStream::pair().unwrap();
+        let server = TestServer::start(
+            Server::default(),
+            |handle| {
+                handle.create_global::<Server, s_wl_compositor::WlCompositor, ()>(6, ());
+                handle.create_global::<Server, s_manager::LimenMaterialManagerV1, ()>(
+                    limen_protocols::materials::VERSION,
+                    (),
+                );
+            },
+            vec![server_socket],
+        );
+
+        let conn = Connection::from_socket(client_socket).unwrap();
+        let (globals, mut queue) = wayland_client::globals::registry_queue_init::<Client>(&conn).unwrap();
+        let qh = queue.handle();
+        let mut client = Client::default();
+
+        let compositor: wl_compositor::WlCompositor = globals.bind(&qh, 1..=6, ()).unwrap();
+        let manager: LimenMaterialManagerV1 = globals.bind(&qh, 1..=6, ()).unwrap();
+        assert_eq!(manager.version(), 6);
+        assert_eq!(limen_protocols::materials::shader::parameters(manager.version()), 256);
+        assert_eq!(limen_protocols::materials::shader::parameters(5), 128);
+        assert_eq!(limen_protocols::materials::shader::parameters(4), 0);
+        let source = "const MATERIAL_FPS: f32 = 20.0;\nfn material(m: MaterialIn) -> vec4<f32> {\n    return vec4<f32>(fract(material_time()));\n}\n";
+        let file = source_file("paced", source);
+        let shader = manager.create_shader(
+            "paced.wgsl".into(),
+            file.as_fd(),
+            source.len() as u32,
+            c_manager::ShaderFlags::Animated | c_manager::ShaderFlags::Paced,
+            &qh,
+            0,
+        );
+        let surface = compositor.create_surface(&qh, ());
+        let materials = manager.get_surface_materials(&surface, &qh, ());
+        let region = materials.get_region(&qh, ());
+        region.set_rounded_rect(0.0, 0.0, 100.0, 50.0, 0.0, 0.0, 0.0, 0.0);
+        region.set_shader(Some(&shader));
+        region.set_parameter(255, 1.5f32.to_bits(), 0, 0, 0);
+        surface.commit();
+        queue.roundtrip(&mut client).unwrap();
+        queue.roundtrip(&mut client).unwrap();
+        assert_eq!(client.shaders, vec![(0, None)]);
+
+        let server = server.finish();
+        assert_eq!(server.shaders, vec![("paced.wgsl".to_owned(), source.to_owned(), 5)]);
+        assert_eq!(c_manager::ShaderFlags::Paced.bits(), 4);
+        assert_eq!(server.committed[0].parameters, vec![(255, [1.5f32.to_bits(), 0, 0, 0], false)]);
+    }
+
+    /// The version-6 interface checks a shader that reads the time where
+    /// there is no `MaterialIn`, and a version-5 client stands it still.
+    #[test]
+    fn material_time_is_in_the_interface() {
+        use limen_protocols::materials::shader;
+        assert!(shader::CHECK_STUBS.contains(shader::TIME));
+        assert!(shader::TIME_STANDS.contains(shader::TIME));
+        assert!(shader::RESERVED.contains(&"material_time"));
+        assert!(shader::INTERFACE.contains("MATERIAL_PARAMETERS: u32 = 256u"));
+    }
+
     #[test]
     fn one_region_reaches_the_server() {
         let (client_socket, server_socket) = UnixStream::pair().unwrap();

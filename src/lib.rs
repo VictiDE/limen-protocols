@@ -112,7 +112,7 @@ pub mod window_management {
 /// `limen_material_group_v1` and `limen_material_shader_v1`.
 ///
 /// See `docs/materials.md` for the model in prose, and
-/// `docs/material-shaders.md` for the shaders of version 5.
+/// `docs/material-shaders.md` for the shaders of versions 5 and 6.
 pub mod materials {
     /// The version of `limen_material_manager_v1` (and of the other
     /// interfaces) these bindings speak. Version 2 (the sixth revision of
@@ -120,19 +120,58 @@ pub mod materials {
     /// tone on a region (`set_saturation`, `set_luminance_range`); version 4
     /// adds groups (`limen_material_group_v1`), regions drawn as one piece
     /// of glass; version 5 adds material shaders
-    /// (`limen_material_shader_v1`), a client's WGSL drawn in a region.
+    /// (`limen_material_shader_v1`), a client's WGSL drawn in a region;
+    /// version 6 adds paced shaders (`shader_flags.paced`,
+    /// `material_time()`) and 256 parameters a region instead of 128.
     /// Each version only adds, so a client that binds a lower one works as
     /// before.
-    pub const VERSION: u32 = 5;
+    pub const VERSION: u32 = 6;
 
-    /// The shader interface of version 5 (`docs/material-shaders.md`, "The
-    /// shader"), as WGSL text, so that a client checks what it sends with
-    /// the same declarations the compositor wraps it with.
+    /// The version that added material shaders.
+    pub const SHADERS_SINCE: u32 = 5;
+
+    /// The version that added paced shaders, `material_time()` and 256
+    /// parameters.
+    pub const PACED_SINCE: u32 = 6;
+
+    /// The shader interface of versions 5 and 6 (`docs/material-shaders.md`,
+    /// "The shader"), as WGSL text, so that a client checks what it sends
+    /// with the same declarations the compositor wraps it with.
     pub mod shader {
-        /// How many `vec4<f32>` parameters a region has
+        /// How many `vec4<f32>` parameters a region of version 6 has
         /// (`limen_material_region_v1.set_parameter`): the first eight are
-        /// `MaterialIn::params`, every one `material_param(i)`.
-        pub const PARAMETERS: usize = 128;
+        /// `MaterialIn::params`, every one `material_param(i)`. A region of
+        /// version 5 has [`PARAMETERS_V5`]; a shader reads the others as 0.
+        pub const PARAMETERS: usize = 256;
+
+        /// How many parameters a region of version 5 has.
+        pub const PARAMETERS_V5: usize = 128;
+
+        /// How many parameters a region of `version` has: 0 below version 5.
+        pub const fn parameters(version: u32) -> usize {
+            if version >= super::PACED_SINCE {
+                PARAMETERS
+            } else if version >= super::SHADERS_SINCE {
+                PARAMETERS_V5
+            } else {
+                0
+            }
+        }
+
+        /// The time a compositor of version 6 supplies, readable where there
+        /// is no `MaterialIn` (`material_outline`).
+        pub const TIME: &str = "fn material_time() -> f32";
+
+        /// The constant a `paced` shader declares: how many steps of the
+        /// time a second, [`MIN_FPS`] to [`MAX_FPS`]
+        /// (`const MATERIAL_FPS: f32 = 20.0;`).
+        pub const FPS: &str = "MATERIAL_FPS";
+
+        /// The fewest steps a second a `paced` shader may declare.
+        pub const MIN_FPS: f32 = 1.0;
+
+        /// The most steps a second a `paced` shader may declare.
+        pub const MAX_FPS: f32 = 30.0;
 
         /// How many of them come in `MaterialIn::params`.
         pub const IN_PARAMS: usize = 8;
@@ -170,7 +209,7 @@ struct MaterialIn {
     params: array<vec4<f32>, 8>,
 }
 const MATERIAL_REDUCED_MOTION: u32 = 1u;
-const MATERIAL_PARAMETERS: u32 = 128u;
+const MATERIAL_PARAMETERS: u32 = 256u;
 "#;
 
         /// Stand-ins for the functions the compositor supplies, to check a
@@ -185,15 +224,31 @@ fn backdrop_blur(at: vec2<f32>, sigma: f32) -> vec4<f32> {
 fn material_param(i: u32) -> vec4<f32> {
     return vec4<f32>(f32(i));
 }
+fn material_time() -> f32 {
+    return 0.0;
+}
+"#;
+
+        /// [`CHECK_STUBS`] for a compositor of version 5, which supplies no
+        /// `material_time()`: a client that sends a shader reading it to
+        /// such a compositor appends this (a time that stands at 0) to it,
+        /// and leaves out `paced`.
+        pub const TIME_STANDS: &str = r#"
+fn material_time() -> f32 {
+    return 0.0;
+}
 "#;
 
         /// Names a shader may not declare: the interface's, and every name
-        /// starting with `limen_`.
-        pub const RESERVED: [&str; 6] = [
+        /// starting with `limen_`. (`material_time` is the compositor's
+        /// from version 6 only: a shader sent to a compositor of version 5
+        /// may declare it, as [`TIME_STANDS`] does.)
+        pub const RESERVED: [&str; 7] = [
             "MaterialIn",
             "backdrop",
             "backdrop_blur",
             "material_param",
+            "material_time",
             "MATERIAL_REDUCED_MOTION",
             "MATERIAL_PARAMETERS",
         ];

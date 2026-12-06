@@ -100,6 +100,18 @@ From the sixth revision on, the interfaces of `limen_window_management_v1` carry
 
 Revisions of the protocols before the first release. Each is incompatible with the one before, at version 1; the applications pin a revision. A new request, event or enum goes next to the messages it belongs with, not at the end of its interface, so the opcodes after it change; that is fine only because no revision promises compatibility with the one before.
 
+### Materials version 6: paced shaders, more parameters (2026-12-06)
+
+From the Vitreus look's glass (victi-session `docs/look-vitreus.md`): the Frame layout's slow ripple along the screen's edges reads the time, and an animated shader is drawn at the output's refresh rate for as long as it is shown; its outline could not read the time at all. And a body of more than 58 shapes, or one with a path, did not fit an outline's 128 parameters. Compatible; `limen_window_management_v1` is unchanged. The design: [material-shaders.md](material-shaders.md), "Version 6".
+
+`limen_materials_v1`:
+
+- Version 6 (`materials::VERSION`), on top of version 5; nothing new on the wire but an enum entry, so no opcode moves.
+- `shader_flags.paced` (4), only with `animated`: the source declares `const MATERIAL_FPS: f32 = N;` (1 to 30); the time the shader reads is the frame's time rounded down to a multiple of 1/N s, and the compositor schedules frames for it at most N a second while it is shown, none while its output is off, it is locked away, off every output or covered. Without `MATERIAL_FPS`, with N out of range, or without `animated`: `failed`, never a protocol error.
+- `fn material_time() -> f32`, supplied by the compositor (the time `MaterialIn` has), callable from `material_outline` too. In the crate: `materials::shader::TIME`, in `CHECK_STUBS`, reserved; `TIME_STANDS` for a client that sends such a shader to a compositor of version 5.
+- 256 parameters a region of version 6 (`materials::shader::PARAMETERS`; `parameters(version)`): `set_parameter` and `set_parameter_colour` take indices to 255; a region of version 5 keeps 128 (index 128 or more `invalid_parameter`). `MATERIAL_PARAMETERS` is 256 in the interface: a shader on a region of version 5 reads the parameters past 127 as 0.
+- A region of version 6 whose shader declares `material_outline` draws nothing while that shader is not used (failed, switched off), instead of the built-in material in its box: the box is not the shape the client meant (the Frame's box is the whole screen). A destroyed shader's regions draw the built-in material, as before.
+
 ### Within the sixth revision: window effects (2026-12-06)
 
 Effects the compositor draws on windows of any client, chosen by the window manager from the person's rules (limen's `docs/window-effects.md`). Compatible: added at the ends of interfaces behind a capability bit, and as new interfaces only a window manager that knows them creates, so limen and window managers of the sixth revision from before work with these in any pairing (`tests/features.rs`, `additions_within_the_revision_keep_opcodes`).

@@ -48,16 +48,21 @@
     function the compositor runs with what is behind the surface, for
     effects the built-in parameters cannot give.
 
+    From version 6, a shader may read a time that moves in steps
+    (shader_flags.paced), the compositor drawing it only as often as the
+    steps, and a region has 256 parameters instead of 128.
+
     Version 3 adds the backdrop's tone (set_saturation,
     set_luminance_range); version 4 adds groups; version 5 adds material
-    shaders. Each version only adds.
+    shaders; version 6 adds paced shaders and more parameters. Each version
+    only adds.
 
     The key words "must", "must not", "required", "shall", "shall not",
     "should", "should not", "recommended", "may", and "optional" in this
     document are to be interpreted as described in IETF RFC 2119.
   </description>
 
-  <interface name="limen_material_manager_v1" version="5">
+  <interface name="limen_material_manager_v1" version="6">
     <description summary="material global">
       The global through which clients attach materials to their surfaces. Any
       client may bind it.
@@ -162,6 +167,8 @@
         summary="it reads the time: frames keep coming while it is shown"/>
       <entry name="pointer" value="2"
         summary="it reads the pointer: a frame when the pointer moves"/>
+      <entry name="paced" value="4" since="6"
+        summary="with animated: the time moves in steps, frames only as often as the steps"/>
     </enum>
 
     <request name="create_shader" since="5">
@@ -189,6 +196,22 @@
         outline is evaluated in (its radii are not used): glass of any
         shape, such as many shapes melted into one.
 
+        From version 6 the compositor also supplies fn material_time()
+        returning an f32: the time the shader reads (MaterialIn's time),
+        callable where there is no MaterialIn, in material_outline too, so
+        an outline can move with the time.
+
+        With paced (only together with animated), the shader's source
+        declares const MATERIAL_FPS: f32 = N; with N from 1 to 30: the time
+        the shader reads is the frame's time rounded down to a multiple of
+        1/N s, and the compositor schedules frames for the shader no more
+        often than N a second while it is shown, none while the output is
+        off or locked away or the shader's regions are not visible (off
+        every output, covered). Frames the compositor draws for other
+        reasons (another animation, a screen capture) show the same step of
+        the time until the next. A paced shader without MATERIAL_FPS, with
+        N out of range, or paced without animated, fails.
+
         The compositor answers with exactly one of the shader's ready or
         failed events. It may refuse any client (limen refuses clients in
         a sandbox, those that connected through a security context), too
@@ -206,7 +229,7 @@
     </request>
   </interface>
 
-  <interface name="limen_material_shader_v1" version="5">
+  <interface name="limen_material_shader_v1" version="6">
     <description summary="a client's material shader">
       A WGSL function the compositor draws regions with, made by
       limen_material_manager_v1.create_shader. It belongs to the client that
@@ -249,7 +272,7 @@
     </event>
   </interface>
 
-  <interface name="limen_surface_materials_v1" version="5">
+  <interface name="limen_surface_materials_v1" version="6">
     <description summary="the material regions of one surface">
       The list of material regions of one wl_surface, in drawing order: a
       region created later is drawn above the regions created before it.
@@ -308,7 +331,7 @@
     </request>
   </interface>
 
-  <interface name="limen_material_region_v1" version="5">
+  <interface name="limen_material_region_v1" version="6">
     <description summary="one region with one material">
       A rounded rectangle on a surface and the material drawn in it. Every
       request on this interface is double-buffered: it takes effect with the
@@ -343,7 +366,7 @@
       <entry name="invalid_group" value="2" since="4"
         summary="a group of another limen_surface_materials_v1 object"/>
       <entry name="invalid_parameter" value="3" since="5"
-        summary="a shader parameter index of 128 or more"/>
+        summary="a shader parameter index of 128 or more (from version 6, 256 or more)"/>
     </enum>
 
     <request name="destroy" type="destructor">
@@ -602,7 +625,17 @@
         fill, as every region.
 
         A shader that failed may be given: the region then draws its
-        built-in material.
+        built-in material (from version 6, nothing if the shader declares
+        its own outline, below).
+
+        From version 6, a region whose shader declares its own outline
+        (material_outline) draws nothing while that shader is not used
+        (it failed or was switched off): its rounded rectangle is only the
+        box the outline was drawn in, not a shape the client meant, so the
+        built-in material in it would be a pane of the wrong shape. The
+        client hears failed and chooses what to draw instead. A shader the
+        client destroyed is not used any more either: its regions draw the
+        built-in material, as before version 6.
       </description>
       <arg name="shader" type="object" interface="limen_material_shader_v1"
         allow-null="true" summary="the shader, or null for the built-in material"/>
@@ -614,14 +647,16 @@
         reads as material_param(index) (and the first eight also as
         m.params[index]), to four numbers. Each is the bit pattern of an
         IEEE 754 binary32 value (a float). A region has 128 parameters, 0
-        to 127, all (0, 0, 0, 0) at first; they are kept when the shader
-        changes, and cost nothing to change every frame.
+        to 127, and from version 6 256, 0 to 255, all (0, 0, 0, 0) at
+        first; they are kept when the shader changes, and cost nothing to
+        change every frame.
 
-        An index of 128 or more is an invalid_parameter protocol error; a
+        An index of the region's number of parameters or more (128 below
+        version 6, 256 from it) is an invalid_parameter protocol error; a
         value that is not finite (NaN or an infinity) is an invalid_value
         protocol error.
       </description>
-      <arg name="index" type="uint" summary="which parameter, 0 to 127"/>
+      <arg name="index" type="uint" summary="which parameter, 0 to 127 (from version 6, to 255)"/>
       <arg name="x" type="uint" summary="x, a binary32 bit pattern"/>
       <arg name="y" type="uint" summary="y, a binary32 bit pattern"/>
       <arg name="z" type="uint" summary="z, a binary32 bit pattern"/>
@@ -636,9 +671,10 @@
         light with premultiplied alpha, (r, g, b) decoded and multiplied by
         a, and a.
 
-        An index of 128 or more is an invalid_parameter protocol error.
+        An index of the region's number of parameters or more (128 below
+        version 6, 256 from it) is an invalid_parameter protocol error.
       </description>
-      <arg name="index" type="uint" summary="which parameter, 0 to 127"/>
+      <arg name="index" type="uint" summary="which parameter, 0 to 127 (from version 6, to 255)"/>
       <arg name="red" type="uint" summary="red, 32-bit, sRGB-encoded"/>
       <arg name="green" type="uint" summary="green, 32-bit, sRGB-encoded"/>
       <arg name="blue" type="uint" summary="blue, 32-bit, sRGB-encoded"/>
@@ -646,7 +682,7 @@
     </request>
   </interface>
 
-  <interface name="limen_material_group_v1" version="5">
+  <interface name="limen_material_group_v1" version="6">
     <description summary="regions of one surface drawn as one piece of glass">
       A group joins regions of one surface into one piece of glass: the
       members' rounded rectangles melt into one outline with concave
