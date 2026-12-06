@@ -1169,10 +1169,10 @@
         node's clip where it has one. Input is not affected: a pointer in a
         rounded-off corner still reaches the window. All 0: no rounding.
       </description>
-      <arg name="top_left" type="fixed"/>
-      <arg name="top_right" type="fixed"/>
-      <arg name="bottom_right" type="fixed"/>
-      <arg name="bottom_left" type="fixed"/>
+      <arg name="top_left" type="fixed" summary="top-left radius, logical pixels"/>
+      <arg name="top_right" type="fixed" summary="top-right radius, logical pixels"/>
+      <arg name="bottom_right" type="fixed" summary="bottom-right radius, logical pixels"/>
+      <arg name="bottom_left" type="fixed" summary="bottom-left radius, logical pixels"/>
     </request>
 
     <request name="set_shape_outset">
@@ -1182,10 +1182,10 @@
         window manager's server-side frame around the content. The corner
         clip stays the window geometry's. Default 0.
       </description>
-      <arg name="left" type="fixed"/>
-      <arg name="top" type="fixed"/>
-      <arg name="right" type="fixed"/>
-      <arg name="bottom" type="fixed"/>
+      <arg name="left" type="fixed" summary="outset on the left, logical pixels"/>
+      <arg name="top" type="fixed" summary="outset at the top, logical pixels"/>
+      <arg name="right" type="fixed" summary="outset on the right, logical pixels"/>
+      <arg name="bottom" type="fixed" summary="outset at the bottom, logical pixels"/>
     </request>
 
     <request name="set_shadow">
@@ -1222,7 +1222,7 @@
         decorations) is mixed towards color (0xAARRGGBB, its alpha unused)
         by amount, 0 to 1. 0: no dimming.
       </description>
-      <arg name="amount" type="fixed"/>
+      <arg name="amount" type="fixed" summary="0 (none) to 1 (the colour alone)"/>
       <arg name="color" type="uint" summary="0xAARRGGBB"/>
     </request>
 
@@ -1233,8 +1233,8 @@
         multiplied (1 as it is, at most 4), then mixed towards tint
         (0xAARRGGBB; its alpha is the amount). Applied before set_dim.
       </description>
-      <arg name="saturation" type="fixed"/>
-      <arg name="brightness" type="fixed"/>
+      <arg name="saturation" type="fixed" summary="0 (grey) to 4; 1 leaves it"/>
+      <arg name="brightness" type="fixed" summary="0 (black) to 4; 1 leaves it"/>
       <arg name="tint" type="uint" summary="0xAARRGGBB"/>
     </request>
 
@@ -1244,7 +1244,7 @@
         is drawn through the shader, or not (null). A shader that is not
         ready, or that failed, draws the window as without it.
       </description>
-      <arg name="shader" type="object" interface="limen_window_shader_v1" allow-null="true"/>
+      <arg name="shader" type="object" interface="limen_window_shader_v1" allow-null="true" summary="the shader, or null for none"/>
     </request>
   </interface>
 
