@@ -304,7 +304,9 @@ limen_material_region_v1.set_parameter / set_parameter_colour: index 0 to 255  (
   `materials::shader::TIME_STANDS` (it returns 0) and leaves out `paced`:
   the shader is then still, as version 5 draws it.
 - **256 parameters** a region of version 6 (128 for a region of version
-  5, whose shaders read the others as 0). The uniform slot of a shader
+  5, whose shaders read the others as 0; `materials::shader::PARAMETERS`
+  stays 128, `PARAMETERS_V6` is 256, `parameters(version)` says which).
+  The uniform slot of a shader
   region is 4160 bytes instead of 2112 (aligned to 256: 4352 and 2304);
   nothing else grows. Room for a body of about 120 shapes, or a path of
   a few hundred points (scaena's packing).

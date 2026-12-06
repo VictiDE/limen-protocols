@@ -138,21 +138,24 @@ pub mod materials {
     /// "The shader"), as WGSL text, so that a client checks what it sends
     /// with the same declarations the compositor wraps it with.
     pub mod shader {
-        /// How many `vec4<f32>` parameters a region of version 6 has
+        /// How many `vec4<f32>` parameters a region of version 5 has
         /// (`limen_material_region_v1.set_parameter`): the first eight are
-        /// `MaterialIn::params`, every one `material_param(i)`. A region of
-        /// version 5 has [`PARAMETERS_V5`]; a shader reads the others as 0.
-        pub const PARAMETERS: usize = 256;
+        /// `MaterialIn::params`, every one `material_param(i)`. Kept at what
+        /// version 5 says, so a client built before version 6 sends no
+        /// index a region of version 5 refuses; version 6 has
+        /// [`PARAMETERS_V6`].
+        pub const PARAMETERS: usize = 128;
 
-        /// How many parameters a region of version 5 has.
-        pub const PARAMETERS_V5: usize = 128;
+        /// How many parameters a region of version 6 has; a shader on a
+        /// region of version 5 reads those past [`PARAMETERS`] as 0.
+        pub const PARAMETERS_V6: usize = 256;
 
         /// How many parameters a region of `version` has: 0 below version 5.
         pub const fn parameters(version: u32) -> usize {
             if version >= super::PACED_SINCE {
-                PARAMETERS
+                PARAMETERS_V6
             } else if version >= super::SHADERS_SINCE {
-                PARAMETERS_V5
+                PARAMETERS
             } else {
                 0
             }
