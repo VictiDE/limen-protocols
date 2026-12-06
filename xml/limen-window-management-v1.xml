@@ -517,7 +517,7 @@
         (limen_window_effects_v1.set_shader), from the WGSL in source: a
         regular file or memfd of size bytes (at most 65536), UTF-8, which
         the compositor reads at once and does not keep. The source declares
-        fn window_effect(coords: vec2&lt;f32&gt;, w: WindowEffect) -&gt; vec4&lt;f32&gt;
+        fn window_effect(coords: vec2 of f32, w: WindowEffect) returning a vec4 of f32
         and reads the window's picture through window_picture(coords); the
         subset of WGSL and the limits are the material shaders'
         (limen_materials_v1 version 5): no entry points, resources,
