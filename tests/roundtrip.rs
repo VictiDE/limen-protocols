@@ -590,7 +590,10 @@ mod materials {
         let server = server.finish();
         assert_eq!(server.shaders, vec![("paced.wgsl".to_owned(), source.to_owned(), 5)]);
         assert_eq!(c_manager::ShaderFlags::Paced.bits(), 4);
-        assert_eq!(server.committed[0].parameters, vec![(255, [1.5f32.to_bits(), 0, 0, 0], false)]);
+        assert_eq!(
+            server.committed[0].parameters,
+            vec![(255, [1.5f32.to_bits(), 0, 0, 0], false)]
+        );
     }
 
     /// The version-6 interface checks a shader that reads the time where
