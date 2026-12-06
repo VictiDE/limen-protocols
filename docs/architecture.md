@@ -100,6 +100,16 @@ From the sixth revision on, the interfaces of `limen_window_management_v1` carry
 
 Revisions of the protocols before the first release. Each is incompatible with the one before, at version 1; the applications pin a revision. A new request, event or enum goes next to the messages it belongs with, not at the end of its interface, so the opcodes after it change; that is fine only because no revision promises compatibility with the one before.
 
+### Within the sixth revision: window effects (2026-12-06)
+
+Effects the compositor draws on windows of any client, chosen by the window manager from the person's rules (limen's `docs/window-effects.md`). Compatible: added at the ends of interfaces behind a capability bit, and as new interfaces only a window manager that knows them creates, so limen and window managers of the sixth revision from before work with these in any pairing (`tests/features.rs`, `additions_within_the_revision_keep_opcodes`).
+
+`limen_window_management_v1`:
+
+- Capability `window_effects` (32).
+- `limen_window_v1.get_effects(id)` and the interface `limen_window_effects_v1` (requests `destroy`, `set_corner_radius`, `set_shape_outset`, `set_shadow`, `set_blur`, `set_dim`, `set_color`, `set_shader`); `limen_window_v1` error `effects_exist`.
+- `limen_window_manager_v1.create_window_shader(id, source, size, flags)` (enum `window_shader_flags`: `animated`) and the interface `limen_window_shader_v1` (request `destroy`; events `ready`, `failed`).
+
 ### Within the sixth revision: bars, taskbars, output details (2026-12-02); `limen_pointer_position_v1` version 1
 
 From what pleamar shells and ordinary bars need on limen. Compatible: added at the ends of interfaces behind capability bits, so limen and window managers of the sixth revision from before work with these in any pairing.

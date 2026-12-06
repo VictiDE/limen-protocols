@@ -218,6 +218,20 @@
           not make it.
         </description>
       </entry>
+      <entry name="window_effects" value="32"
+        summary="limen_window_v1.get_effects, create_window_shader">
+        <description summary="effects the compositor draws on windows">
+          The window manager may give any window effects the compositor
+          draws on it (rounded corners clipping its content, a shadow, blur
+          behind it, dimming, colour changes, a shader of the person's) with
+          limen_window_v1.get_effects and limen_window_effects_v1, and make
+          shaders for them with create_window_shader. Without this bit the
+          compositor does not know those requests: a window manager must
+          not make them. Not told through
+          limen_material_manager_v1.capabilities (a window manager's
+          feature: clients never ask for effects on their own windows).
+        </description>
+      </entry>
     </enum>
 
     <event name="capabilities">
@@ -486,6 +500,44 @@
       <arg name="workspace_id" type="string"
         summary="the stable id for clients, or an empty string for none"/>
     </request>
+
+    <!-- Added within the sixth revision behind the window_effects
+         capability: at the end of the interface, so the opcodes of the
+         messages before keep their numbers. -->
+
+    <enum name="window_shader_flags" bitfield="true">
+      <entry name="none" value="0" summary="drawn only when something changes; time is 0"/>
+      <entry name="animated" value="1"
+        summary="the shader's time runs: frames keep coming while a window using it is shown"/>
+    </enum>
+
+    <request name="create_window_shader">
+      <description summary="make a window shader from WGSL source">
+        Make a shader that windows can be drawn through
+        (limen_window_effects_v1.set_shader), from the WGSL in source: a
+        regular file or memfd of size bytes (at most 65536), UTF-8, which
+        the compositor reads at once and does not keep. The source declares
+        fn window_effect(coords: vec2&lt;f32&gt;, w: WindowEffect) -&gt; vec4&lt;f32&gt;
+        and reads the window's picture through window_picture(coords); the
+        subset of WGSL and the limits are the material shaders'
+        (limen_materials_v1 version 5): no entry points, resources,
+        overrides or names starting with limen_, counted loops only, a
+        bounded number of picture reads per pixel.
+
+        The answer is one event, ready or failed. A shader that is ready
+        may still fail later (failed): its GPU time went over the
+        compositor's budget, or the GPU refused it; it is then switched off
+        for every window that uses it, which are drawn without it, and is
+        not tried again. One shader object may serve any number of windows.
+
+        Only allowed if the compositor's capabilities have window_effects.
+        May be made at any time.
+      </description>
+      <arg name="id" type="new_id" interface="limen_window_shader_v1" summary="the new shader"/>
+      <arg name="source" type="fd" summary="the WGSL source"/>
+      <arg name="size" type="uint" summary="its length in bytes"/>
+      <arg name="flags" type="uint" enum="window_shader_flags" summary="how it is drawn"/>
+    </request>
   </interface>
 
   <interface name="limen_window_v1" version="6">
@@ -509,6 +561,8 @@
         summary="a proposed size is negative"/>
       <entry name="invalid_tag" value="2"
         summary="a tag is longer than 1024 bytes"/>
+      <entry name="effects_exist" value="3"
+        summary="the window already has a live effects object"/>
     </enum>
 
     <request name="destroy" type="destructor">
@@ -1058,6 +1112,168 @@
       <arg name="request" type="uint" enum="taskbar_request" summary="what is asked"/>
       <arg name="output" type="object" interface="limen_output_v1" allow-null="true"
         summary="the output named for fullscreen, or null"/>
+    </event>
+
+    <!-- Added within the sixth revision behind the window_effects
+         capability: at the end of the interface, so the opcodes of the
+         messages before keep their numbers. -->
+
+    <request name="get_effects">
+      <description summary="the effects drawn on this window">
+        Create the object that says which effects the compositor draws on
+        this window; see limen_window_effects_v1. A window has at most one
+        live effects object (effects_exist otherwise). Only allowed if the
+        compositor's capabilities have window_effects. May be made at any
+        time; the effects it sets apply from the update_finish of the update
+        that sets them.
+      </description>
+      <arg name="id" type="new_id" interface="limen_window_effects_v1" summary="the new effects object"/>
+    </request>
+  </interface>
+
+  <interface name="limen_window_effects_v1" version="6">
+    <description summary="effects the compositor draws on one window">
+      The effects drawn on a window of any client, chosen by the window
+      manager (the person's rules), never by the client. Every value is in
+      the window's logical pixels (24.8 fixed point) and scales with the
+      window's node (box fitting, scale). The shape is the window geometry
+      (its content's box), grown by set_shape_outset for the shadow and the
+      blur. A new object draws nothing; destroying it removes every effect
+      at the next update_finish (at once outside an update). The object
+      becomes inert when its window closes.
+
+      Opacity is the node's (limen_node_v1.set_opacity) and applies to the
+      whole window with its effects.
+
+      Every request but destroy is update state: it applies together with
+      the rest of the update at update_finish.
+    </description>
+
+    <enum name="error">
+      <entry name="invalid_value" value="0"
+        summary="a negative radius, sigma or amount, or an amount above 1"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="remove every effect">
+        The window is drawn without effects from the next update_finish (at
+        once outside an update).
+      </description>
+    </request>
+
+    <request name="set_corner_radius">
+      <description summary="round the window's corners, clipping its content">
+        The window's content (its surface and subsurfaces, not its popups
+        and not the window manager's decorations) is drawn only inside the
+        window geometry with these corner radii, antialiased, and inside the
+        node's clip where it has one. Input is not affected: a pointer in a
+        rounded-off corner still reaches the window. All 0: no rounding.
+      </description>
+      <arg name="top_left" type="fixed"/>
+      <arg name="top_right" type="fixed"/>
+      <arg name="bottom_right" type="fixed"/>
+      <arg name="bottom_left" type="fixed"/>
+    </request>
+
+    <request name="set_shape_outset">
+      <description summary="grow the shadow's and blur's shape">
+        The shape the shadow and the blur use is the window geometry grown
+        by these on each side, with the corner radii grown by the same: the
+        window manager's server-side frame around the content. The corner
+        clip stays the window geometry's. Default 0.
+      </description>
+      <arg name="left" type="fixed"/>
+      <arg name="top" type="fixed"/>
+      <arg name="right" type="fixed"/>
+      <arg name="bottom" type="fixed"/>
+    </request>
+
+    <request name="set_shadow">
+      <description summary="a shadow under the window">
+        A shadow of the shape (with the corner radii), blurred by a Gaussian
+        of radius / 2 standard deviation, moved by (dx, dy), grown by spread
+        on every side, in color (0xAARRGGBB, sRGB-encoded, straight alpha),
+        drawn under every surface of the window and not under the shape
+        itself. Alpha 0, or radius and spread 0: no shadow.
+      </description>
+      <arg name="color" type="uint" summary="0xAARRGGBB"/>
+      <arg name="radius" type="fixed" summary="blur radius, at most 256"/>
+      <arg name="dx" type="fixed" summary="horizontal offset"/>
+      <arg name="dy" type="fixed" summary="vertical offset"/>
+      <arg name="spread" type="fixed" summary="growth on every side, at most 256"/>
+    </request>
+
+    <request name="set_blur">
+      <description summary="blur behind the window's translucent pixels">
+        Glass under the window's content, in the shape: what is behind the
+        window blurred by a Gaussian of sigma (at most 64), its saturation
+        changed by saturation (1 as it is), then mixed towards tint
+        (0xAARRGGBB; its alpha is the amount). It shows only where the
+        window's own pixels let it through. Sigma 0: none.
+      </description>
+      <arg name="sigma" type="fixed" summary="blur standard deviation"/>
+      <arg name="tint" type="uint" summary="0xAARRGGBB"/>
+      <arg name="saturation" type="fixed" summary="the backdrop's saturation, 0 to 4"/>
+    </request>
+
+    <request name="set_dim">
+      <description summary="dim the window">
+        Every surface of the window (content, subsurfaces, popups,
+        decorations) is mixed towards color (0xAARRGGBB, its alpha unused)
+        by amount, 0 to 1. 0: no dimming.
+      </description>
+      <arg name="amount" type="fixed"/>
+      <arg name="color" type="uint" summary="0xAARRGGBB"/>
+    </request>
+
+    <request name="set_color">
+      <description summary="the window's saturation, brightness and tint">
+        Every surface of the window: its saturation around its own
+        luminance (1 as it is, 0 grey, at most 4), its brightness
+        multiplied (1 as it is, at most 4), then mixed towards tint
+        (0xAARRGGBB; its alpha is the amount). Applied before set_dim.
+      </description>
+      <arg name="saturation" type="fixed"/>
+      <arg name="brightness" type="fixed"/>
+      <arg name="tint" type="uint" summary="0xAARRGGBB"/>
+    </request>
+
+    <request name="set_shader">
+      <description summary="draw the window through a shader">
+        The window's picture (every surface of it with its other effects)
+        is drawn through the shader, or not (null). A shader that is not
+        ready, or that failed, draws the window as without it.
+      </description>
+      <arg name="shader" type="object" interface="limen_window_shader_v1" allow-null="true"/>
+    </request>
+  </interface>
+
+  <interface name="limen_window_shader_v1" version="6">
+    <description summary="a window shader">
+      A shader made with limen_window_manager_v1.create_window_shader.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the shader">
+        Windows drawn through it are drawn without it from the next
+        update_finish (at once outside an update).
+      </description>
+    </request>
+
+    <event name="ready">
+      <description summary="the shader can be used">
+        The source passed every check and the GPU made its pipeline.
+      </description>
+    </event>
+
+    <event name="failed">
+      <description summary="the shader cannot be used">
+        The source was refused (the message says where and why, with a
+        line and column where it can), or a shader that was ready was
+        switched off (over the GPU time budget, refused by the GPU). Windows
+        using it are drawn without it. Sent once.
+      </description>
+      <arg name="message" type="string"/>
     </event>
   </interface>
 

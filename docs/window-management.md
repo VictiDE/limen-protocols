@@ -12,6 +12,8 @@ The protocol between `limen` and the one window manager (`metator`). The XML in 
 | `limen_decoration_v1` | `window.get_decoration` | a WM surface attached to a window (frame, title bar, shadow) |
 | `limen_shell_surface_v1` | `manager.get_shell_surface` | a WM surface placed on its own (overview backdrop, switcher) |
 | `limen_view_v1` | `window.get_view` | a window's content shown a second time (a switcher thumbnail) |
+| `limen_window_effects_v1` | `window.get_effects` (capability `window_effects`) | effects drawn on a window of any client: rounded corners, shadow, blur behind, dim, colour, a shader |
+| `limen_window_shader_v1` | `manager.create_window_shader` (capability `window_effects`) | a WGSL window shader, shared by any number of windows |
 | `limen_output_v1` | `manager.output` event | an output: connector name, monitor identity, geometry, scale, usable area |
 | `limen_layer_v1` | `manager.layer` event | a layer-shell surface of some client (the bar) |
 | `limen_seat_v1` | `manager.seat` event | keyboard focus, bindings, pointer operations, keyboard layouts and locks, the shortcuts-inhibitor toggle, lid and tablet-mode switches |
@@ -21,8 +23,10 @@ The protocol between `limen` and the one window manager (`metator`). The XML in 
 
 ### Requests and events
 
-- **limen_window_manager_v1**: requests `stop`, `destroy`, `update_finish`, `update_dirty`, `get_shell_surface`, `get_group`, `exit_session`; events `capabilities`, `finished`, `update_start`, `window`, `output`, `seat`, `layer`, `session_locked`, `session_unlocked`, `bell`.
-- **limen_window_v1**: requests `destroy`, `set_decoration_mode`, `close`, `propose_size`, `set_states`, `get_node`, `get_decoration`, `get_view`, `set_tag`; events `closed`, `identifier`, `pid`, `app_id`, `title`, `parent`, `size_hints`, `dimensions`, `decoration_hint`, `current_node`, `current_clip`, `tag`, `activation_requested`, `urgent`, `modal`, `icon`, `icon_image`, `move_requested`, `resize_requested`, `maximize_requested`, `unmaximize_requested`, `fullscreen_requested`, `exit_fullscreen_requested`, `minimize_requested`.
+- **limen_window_manager_v1**: requests `stop`, `destroy`, `update_finish`, `update_dirty`, `get_shell_surface`, `get_group`, `exit_session`, `enable_features`, `get_workspace`, `create_window_shader`; events `capabilities`, `finished`, `update_start`, `window`, `output`, `seat`, `layer`, `session_locked`, `session_unlocked`, `bell`.
+- **limen_window_v1**: requests `destroy`, `set_decoration_mode`, `close`, `propose_size`, `set_states`, `get_node`, `get_decoration`, `get_view`, `set_tag`, `get_effects`; events `closed`, `identifier`, `pid`, `app_id`, `title`, `parent`, `size_hints`, `dimensions`, `decoration_hint`, `current_node`, `current_clip`, `tag`, `activation_requested`, `urgent`, `modal`, `icon`, `icon_image`, `move_requested`, `resize_requested`, `maximize_requested`, `unmaximize_requested`, `fullscreen_requested`, `exit_fullscreen_requested`, `minimize_requested`.
+- **limen_window_effects_v1**: requests `destroy`, `set_corner_radius`, `set_shape_outset`, `set_shadow`, `set_blur`, `set_dim`, `set_color`, `set_shader`.
+- **limen_window_shader_v1**: request `destroy`; events `ready`, `failed`.
 - **limen_node_v1**: requests `destroy`, `set_position`, `set_size`, `set_scale`, `set_opacity`, `set_clip`, `show`, `hide`, `place_top`, `place_bottom`, `place_above`, `place_below`, `set_group`, `set_output`, `set_motion_spring`, `set_motion_timed`, `set_motion_instant`, `begin_direct`, `set_direct_position`, `end_direct`; event `direct_started`.
 - **limen_decoration_v1**: requests `destroy`, `set_offset`, `get_popup`, `sync_next_commit`.
 - **limen_shell_surface_v1**: requests `destroy`, `get_node`, `get_popup`, `sync_next_commit`.
@@ -54,7 +58,11 @@ Three more were added the same way within the sixth revision (2026-12-02), for b
 - `toplevel_management`: limen serves the windows as `wlr-foreign-toplevel-management-unstable-v1`; the `minimized` bit (128) of `limen_window_v1.set_states` tells taskbars a window is minimized (never passed to the window); and, once the WM asked with `enable_features`, a taskbar's requests come as `limen_window_v1.taskbar_request(request, output)` (`activate`, `close`, `minimize`, `unminimize`, `maximize`, `unmaximize`, `fullscreen` with the output it names, `unfullscreen`), which the WM answers as its own bindings would; limen does nothing by itself, not even close. A WM that did not enable it hears them as its windows' own requests (`maximize_requested`, …, `activation_requested` for activate and for unminimizing a minimized window), and limen passes `close` to the window.
 - `output_details`: once the WM asked with `enable_features`, each `limen_output_v1` says `transform` (a `wl_output.transform` value), `modes` (every mode the backend offers: width, height, refresh in mHz and flags, int32 each, 1 the preferred one) and `mode` (the current one), at once and on every change, before an `update_start`.
 
-`enable_features(features)` (any time) is the WM's side: events added within a revision go only to a WM that says it knows them, since a WM built before them would read them as a protocol error. Of the three, `toplevel_management` and `output_details` need it; `workspaces` does not (its events go only to the workspace objects the WM made). The new requests and events are at the end of their interfaces, so no opcode moved: limen and metator of 0.2.4 and those of this change work together in any pairing (an older WM never sees the bits it does not know used).
+One more, 2026-12-06, the same way, for effects on other programs' windows (limen's `docs/window-effects.md`):
+
+- `window_effects` (32): `limen_window_v1.get_effects(id)` (the last request of `limen_window_v1`), `limen_window_manager_v1.create_window_shader(id, source, size, flags)` (the last request of the manager), and the new interfaces `limen_window_effects_v1` and `limen_window_shader_v1` (below, "Window effects"). It needs no `enable_features`: its only events are on `limen_window_shader_v1`, which only a WM that knows them makes. A WM without the bit makes none of the requests (metator then sends opacity, which is the node's, and nothing else); a WM of before never makes them.
+
+`enable_features(features)` (any time) is the WM's side: events added within a revision go only to a WM that says it knows them, since a WM built before them would read them as a protocol error. Of these, `toplevel_management` and `output_details` need it; `workspaces` does not (its events go only to the workspace objects the WM made). The new requests and events are at the end of their interfaces, so no opcode moved: limen and metator of 0.2.4 and those of this change work together in any pairing (an older WM never sees the bits it does not know used).
 
 ## The update sequence
 
@@ -228,6 +236,24 @@ limen keeps no workspaces; the WM does. With the `workspaces` capability it desc
 - Groups have no capabilities: `create_workspace` is not offered.
 
 What metator sends (names, coordinates, ids, the hidden empty workspace) is metator's `docs/ipc.md`.
+
+## Window effects
+
+With the capability `window_effects` the WM can have limen draw effects on any window, whatever its client (the person's rules; a client never asks for effects on itself). `window.get_effects` makes the window's one effects object (`effects_exist` for a second live one); its requests are update state and apply together at `update_finish`:
+
+| Request | What is drawn | Off |
+|---|---|---|
+| `set_corner_radius(tl, tr, br, bl)` | the content (surface and subsurfaces; not popups, not decorations) clipped to the window geometry with these radii, inside the node's clip; input unchanged | all 0 |
+| `set_shape_outset(l, t, r, b)` | the shadow's and blur's shape: the window geometry grown by these (a server-side frame) | all 0 |
+| `set_shadow(color, radius, dx, dy, spread)` | a Gaussian shadow (σ = radius / 2) of the shape under the whole window, not under the shape itself | alpha 0, or radius and spread 0 |
+| `set_blur(sigma, tint, saturation)` | glass under the content in the shape: the backdrop blurred, its saturation, a tint; seen only through the window's translucent pixels | sigma 0 |
+| `set_dim(amount, color)` | every surface of the window mixed towards a colour | amount 0 |
+| `set_color(saturation, brightness, tint)` | every surface of the window: saturation, brightness, then a tint | 1, 1, alpha 0 |
+| `set_shader(shader)` | the window's picture drawn through a `limen_window_shader_v1` | null |
+
+Values are logical pixels (fixed) and scale with the node; colours are `0xAARRGGBB`, sRGB-encoded, straight alpha. Opacity stays the node's (`set_opacity`). Destroying the object removes every effect at the next `update_finish`.
+
+`manager.create_window_shader(id, fd, size, flags)` reads WGSL (at most 64 KiB, a regular file or memfd) declaring `fn window_effect(coords: vec2<f32>, w: WindowEffect) -> vec4<f32>` that reads the window through `window_picture(coords)`; the subset and limits are the material shaders' (`docs/material-shaders.md`). The answer is `ready` or `failed(message)`; a ready shader may later get `failed` (over the GPU time budget, refused by the GPU), after which every window using it is drawn without it. `flags`: `animated` (1) makes `w.time` run and frames keep coming while a window using it is shown; without it `time` is 0 and the shader draws only when something changes.
 
 ## Seats, focus and bindings
 

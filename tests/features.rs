@@ -64,8 +64,35 @@ fn generated_types_exist() {
     assert_eq!(resource_name::<ServerView>(), "limen_view_v1");
     assert_eq!(resource_name::<ServerWorkspace>(), "limen_workspace_v1");
     assert_eq!(interface_name::<ClientWatch>(), "limen_pointer_watch_v1");
+    use window_management::client::limen_window_effects_v1::LimenWindowEffectsV1 as ClientEffects;
+    use window_management::server::limen_window_shader_v1::LimenWindowShaderV1 as ServerWindowShader;
+    assert_eq!(interface_name::<ClientEffects>(), "limen_window_effects_v1");
+    assert_eq!(resource_name::<ServerWindowShader>(), "limen_window_shader_v1");
     assert_eq!(
         resource_name::<ServerPointerManager>(),
         "limen_pointer_position_manager_v1"
+    );
+}
+
+/// Messages added within the sixth revision go at the end of their
+/// interfaces: every message there before keeps its opcode, so a window
+/// manager and a compositor of the sixth revision from before still
+/// understand each other (`docs/window-management.md`, "Revisions and
+/// capabilities").
+#[cfg(feature = "client")]
+#[test]
+fn additions_within_the_revision_keep_opcodes() {
+    use limen_protocols::window_management::client::{limen_window_manager_v1 as m, limen_window_v1 as w};
+    // Before the window effects (main of 2026-12-06).
+    assert_eq!(w::REQ_GET_VIEW_OPCODE, 8);
+    assert_eq!(w::EVT_TASKBAR_REQUEST_OPCODE, 24);
+    assert_eq!(m::REQ_GET_WORKSPACE_OPCODE, 8);
+    // The window effects, after them.
+    assert_eq!(w::REQ_GET_EFFECTS_OPCODE, 9);
+    assert_eq!(m::REQ_CREATE_WINDOW_SHADER_OPCODE, 9);
+    assert_eq!(
+        m::Capabilities::WindowEffects.bits(),
+        32,
+        "a new bit, after output_details"
     );
 }
