@@ -1273,7 +1273,7 @@
         switched off (over the GPU time budget, refused by the GPU). Windows
         using it are drawn without it. Sent once.
       </description>
-      <arg name="message" type="string"/>
+      <arg name="message" type="string" summary="why, for a person to read"/>
     </event>
   </interface>
 
