@@ -17,6 +17,9 @@ default = []
 client = ["dep:wayland-client", "dep:wayland-backend", "dep:wayland-scanner", "dep:bitflags", "dep:wayland-protocols", "wayland-protocols/client"]
 # Server-side bindings (for limen), on wayland-server.
 server = ["dep:wayland-server", "dep:wayland-backend", "dep:wayland-scanner", "dep:bitflags", "dep:wayland-protocols", "wayland-protocols/server"]
+# The checker limen runs on the WGSL it is given (`check`), for tools that
+# check a shader before it reaches limen.
+check = ["dep:naga"]
 
 # The version floors match the ones smithay 0.7.0 and wayland-protocols 0.32.8
 # declare, so a compositor using smithay resolves to one copy of each crate.
@@ -28,6 +31,8 @@ wayland-server = { version = "0.31.9", optional = true }
 # xdg_popup, which window-manager surfaces can be the parent of.
 wayland-protocols = { version = "0.32.8", optional = true, default-features = false }
 bitflags = { version = "2", optional = true }
+# The naga wgpu 30 (limen's) uses, so a shader is checked as limen compiles it.
+naga = { version = "30.0.2", features = ["wgsl-in"], optional = true }
 
 [dev-dependencies]
 roxmltree = "0.21"

@@ -232,6 +232,23 @@
           feature: clients never ask for effects on their own windows).
         </description>
       </entry>
+      <entry name="effect_hooks" value="64"
+        summary="effects of the look at fixed hooks: switch_effect, effect_hooks, set_effect_hooks, effect_transition">
+        <description summary="the compositor draws hook effects">
+          The compositor draws effects given as data (shaders of the look
+          in use, limen's docs/animation-shaders.md) at fixed hooks: windows
+          opening, closing, resizing, minimized and restored, sent to
+          another workspace, focused, moved by the pointer, drawn through a
+          post-process; a workspace switch; the lock's entrance and the
+          unlock. The window manager may say which windows each hook applies
+          to (limen_window_v1.set_effect_hooks), say why a window is hidden
+          or shown (limen_window_v1.effect_transition), have a workspace
+          switch drawn by the compositor (switch_effect), and, once enabled
+          with enable_features, hear which hooks have an effect
+          (effect_hooks). Without this bit the compositor does not know
+          those requests: a window manager must not make them.
+        </description>
+      </entry>
     </enum>
 
     <event name="capabilities">
@@ -458,12 +475,14 @@
         outputs there are (before the next update_start, which they start)
         and with every change. toplevel_management: from then on what
         taskbars ask of a window comes as limen_window_v1.taskbar_request.
+        effect_hooks: from then on the effect_hooks event is sent, at once
+        and with every change.
         Bits the compositor does not have, and bits of features that need
         no enabling, are ignored. Each request adds to the features enabled
         before.
 
-        Only allowed if the compositor's capabilities have output_details or
-        toplevel_management. May be made at any time.
+        Only allowed if the compositor's capabilities have output_details,
+        toplevel_management or effect_hooks. May be made at any time.
       </description>
       <arg name="features" type="uint" enum="capabilities"
         summary="the features whose events the window manager wants"/>
@@ -538,6 +557,41 @@
       <arg name="size" type="uint" summary="its length in bytes"/>
       <arg name="flags" type="uint" enum="window_shader_flags" summary="how it is drawn"/>
     </request>
+
+    <!-- Added within the sixth revision behind the effect_hooks capability:
+         at the end of the interface, so the opcodes of the messages before
+         keep their numbers. -->
+
+    <request name="switch_effect">
+      <description summary="the next switch of workspace on an output is drawn by the compositor">
+        The compositor takes the picture of the windows shown on the output
+        now (the outgoing workspace), and draws the switch through the
+        workspace hook's effect: from that picture to what the output shows
+        once the update in progress (or the next one) is finished, the
+        incoming workspace, which the window manager shows at rest at once,
+        hiding the outgoing one in the same update. dx and dy say the
+        direction of the switch (the incoming workspace is that way: -1, 0
+        or 1). If the hook has no effect that can be drawn now, nothing
+        is drawn (the switch is at once); a window manager that wants its
+        own transition then asks effect_hooks first. Only allowed if the
+        compositor's capabilities have effect_hooks.
+      </description>
+      <arg name="output" type="object" interface="limen_output_v1" summary="the output whose workspace changes"/>
+      <arg name="dx" type="int" summary="-1, 0 or 1"/>
+      <arg name="dy" type="int" summary="-1, 0 or 1"/>
+    </request>
+
+    <event name="effect_hooks">
+      <description summary="the hooks that have an effect now">
+        The hooks whose effect the compositor can draw now, as a mask of
+        hook bits (bit n for the hook of index n, in the order open, close, resize,
+        minimize, restore, to_workspace, focus, workspace, lock, unlock,
+        move, post). Sent only after enable_features with effect_hooks: at
+        once, and whenever it changes (a look applied, a shader that failed
+        or went over its time budget, motion turned off).
+      </description>
+      <arg name="hooks" type="uint" summary="the mask of hooks"/>
+    </event>
   </interface>
 
   <interface name="limen_window_v1" version="6">
@@ -1128,6 +1182,37 @@
         that sets them.
       </description>
       <arg name="id" type="new_id" interface="limen_window_effects_v1" summary="the new effects object"/>
+    </request>
+
+    <!-- Added within the sixth revision behind the effect_hooks capability:
+         at the end of the interface, so the opcodes of the messages before
+         keep their numbers. -->
+
+    <request name="set_effect_hooks">
+      <description summary="the hooks whose effects apply to this window">
+        The hooks (a mask, as limen_window_manager_v1.effect_hooks) whose
+        effect this window is drawn with: the window rules of the look's
+        effects, as the window manager matches them. Until this request,
+        every hook applies. Update state: applies at update_finish. Only
+        allowed if the compositor's capabilities have effect_hooks.
+      </description>
+      <arg name="hooks" type="uint" summary="the mask of hooks"/>
+    </request>
+
+    <request name="effect_transition">
+      <description summary="why this window is hidden or shown">
+        The window is hidden in this update (or the next) because it is
+        minimized (hook 3) or sent to another workspace (hook 5), or shown
+        because it is restored (hook 4): the compositor draws that hook's
+        effect. For a window hidden, its picture is taken now, while it is
+        still shown. dx and dy are the direction of the other workspace
+        (-1, 0 or 1; 0 for the others). A window that is not hidden (or
+        shown) by the end of the next update is drawn without it. Only
+        allowed if the compositor's capabilities have effect_hooks.
+      </description>
+      <arg name="hook" type="uint" summary="3, 4 or 5"/>
+      <arg name="dx" type="int" summary="-1, 0 or 1"/>
+      <arg name="dy" type="int" summary="-1, 0 or 1"/>
     </request>
   </interface>
 

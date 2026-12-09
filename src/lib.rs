@@ -10,6 +10,9 @@
 //!   compositor to draw glass under its surface.
 //! - [`pointer_position`]: `limen_pointer_position_v1`, the pointer's
 //!   position anywhere, for trusted clients.
+//! - [`effects`]: the contract of the compositor's effect shaders (WGSL a
+//!   look or a plugin gives for fixed hook points), and with the `check`
+//!   feature [`check`], the checker limen runs on every shader it is given.
 //!
 //! Enable the `client` feature for bindings on `wayland-client` and the
 //! `server` feature for bindings on `wayland-server`. The version floors of
@@ -259,6 +262,11 @@ fn material_time() -> f32 {
 
     limen_protocol!("xml/limen-materials-v1.xml");
 }
+
+pub mod effects;
+
+#[cfg(feature = "check")]
+pub mod check;
 
 /// `limen_pointer_position_v1`: the pointer's position anywhere on the
 /// desktop, for trusted (unsandboxed) clients, sent only to watches and
