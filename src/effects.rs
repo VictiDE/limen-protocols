@@ -218,33 +218,50 @@ pub const READS: [&str; 2] = ["window_picture", "window_prev_picture"];
 
 /// Names a shader may not declare (beyond every name starting with
 /// `limen_`).
-pub const RESERVED: [&str; 4] = [
-    "WindowAnim",
-    "EffectPalette",
-    "window_picture",
-    "window_prev_picture",
-];
+pub const RESERVED: [&str; 4] = ["WindowAnim", "EffectPalette", "window_picture", "window_prev_picture"];
 
 /// The colour function's signature, for messages.
 pub fn signature(hook: Hook) -> String {
-    format!("fn {}(coords: vec2<f32>, anim: WindowAnim) -> vec4<f32>", hook.function())
+    format!(
+        "fn {}(coords: vec2<f32>, anim: WindowAnim) -> vec4<f32>",
+        hook.function()
+    )
 }
 
 /// The deformation's signature, for messages, if the hook has one.
 pub fn deform_signature(hook: Hook) -> Option<String> {
-    hook.deform().map(|name| {
-        format!("fn {name}(grid: vec2<f32>, lag: vec2<f32>, anim: WindowAnim) -> vec2<f32>")
-    })
+    hook.deform()
+        .map(|name| format!("fn {name}(grid: vec2<f32>, lag: vec2<f32>, anim: WindowAnim) -> vec2<f32>"))
 }
 
 /// The effects limen ships (`shader = "builtin:NAME"` in a look's
 /// `[effects]`): (name, hook, WGSL).
 pub const LIBRARY: [(&str, Hook, &str); 8] = [
-    ("scale-fade-open", Hook::Open, include_str!("../effects/scale-fade-open.wgsl")),
-    ("scale-fade-close", Hook::Close, include_str!("../effects/scale-fade-close.wgsl")),
-    ("dissolve-close", Hook::Close, include_str!("../effects/dissolve-close.wgsl")),
-    ("genie-minimize", Hook::Minimize, include_str!("../effects/genie-minimize.wgsl")),
-    ("genie-restore", Hook::Restore, include_str!("../effects/genie-restore.wgsl")),
+    (
+        "scale-fade-open",
+        Hook::Open,
+        include_str!("../effects/scale-fade-open.wgsl"),
+    ),
+    (
+        "scale-fade-close",
+        Hook::Close,
+        include_str!("../effects/scale-fade-close.wgsl"),
+    ),
+    (
+        "dissolve-close",
+        Hook::Close,
+        include_str!("../effects/dissolve-close.wgsl"),
+    ),
+    (
+        "genie-minimize",
+        Hook::Minimize,
+        include_str!("../effects/genie-minimize.wgsl"),
+    ),
+    (
+        "genie-restore",
+        Hook::Restore,
+        include_str!("../effects/genie-restore.wgsl"),
+    ),
     ("glide", Hook::Switch, include_str!("../effects/glide.wgsl")),
     ("push", Hook::Switch, include_str!("../effects/push.wgsl")),
     ("wobbly", Hook::Move, include_str!("../effects/wobbly.wgsl")),

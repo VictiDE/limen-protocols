@@ -72,12 +72,7 @@ pub fn parse_user(source: &str, declarations: &str) -> Result<(naga::Module, Str
 /// What the shader's code may not have: entry points, resources, overrides
 /// and names starting with `limen_`. (A name of the interface it is given
 /// does not parse twice.) `reads` says how it reads what it needs instead.
-pub fn refuse_foreign(
-    module: &naga::Module,
-    text: &str,
-    user_len: usize,
-    reads: &str,
-) -> Result<(), String> {
+pub fn refuse_foreign(module: &naga::Module, text: &str, user_len: usize, reads: &str) -> Result<(), String> {
     let at = |span: naga::Span| place(text, user_len, span);
     if let Some(entry) = module.entry_points.first() {
         return Err(format!(
@@ -234,9 +229,7 @@ pub fn check_effect(hook: Hook, source: &str) -> Result<EffectCost, String> {
     )?;
     let user = source.len();
     let find = |name: &str| module.functions.iter().find(|(_, f)| f.name.as_deref() == Some(name));
-    let vector = |ty: naga::Handle<naga::Type>, n: naga::VectorSize| {
-        matches!(module.types[ty].inner, naga::TypeInner::Vector { size, scalar } if size == n && scalar == naga::Scalar::F32)
-    };
+    let vector = |ty: naga::Handle<naga::Type>, n: naga::VectorSize| matches!(module.types[ty].inner, naga::TypeInner::Vector { size, scalar } if size == n && scalar == naga::Scalar::F32);
     let anim = |ty: naga::Handle<naga::Type>| module.types[ty].name.as_deref() == Some("WindowAnim");
     let wanted = effects::signature(hook);
     let Some((color, function)) = find(hook.function()) else {
@@ -245,7 +238,10 @@ pub fn check_effect(hook: Hook, source: &str) -> Result<EffectCost, String> {
     let fits = function.arguments.len() == 2
         && vector(function.arguments[0].ty, naga::VectorSize::Bi)
         && anim(function.arguments[1].ty)
-        && function.result.as_ref().is_some_and(|r| vector(r.ty, naga::VectorSize::Quad));
+        && function
+            .result
+            .as_ref()
+            .is_some_and(|r| vector(r.ty, naga::VectorSize::Quad));
     if !fits {
         return Err(format!(
             "{}`{}` must be `{wanted}`",
@@ -270,7 +266,10 @@ pub fn check_effect(hook: Hook, source: &str) -> Result<EffectCost, String> {
             && vector(function.arguments[0].ty, naga::VectorSize::Bi)
             && vector(function.arguments[1].ty, naga::VectorSize::Bi)
             && anim(function.arguments[2].ty)
-            && function.result.as_ref().is_some_and(|r| vector(r.ty, naga::VectorSize::Bi));
+            && function
+                .result
+                .as_ref()
+                .is_some_and(|r| vector(r.ty, naga::VectorSize::Bi));
         if !fits {
             return Err(format!(
                 "{}`{name}` must be `{wanted}`",
@@ -516,11 +515,13 @@ impl Analysis<'_, '_> {
         let constant = |h: naga::Handle<naga::Expression>| -> Option<f64> {
             match &exprs[h] {
                 naga::Expression::Literal(l) => literal(l),
-                naga::Expression::Constant(c) => match &self.module.global_expressions[self.module.constants[*c].init] {
-                    naga::Expression::Literal(l) => literal(l),
-                    naga::Expression::ZeroValue(_) => Some(0.0),
-                    _ => None,
-                },
+                naga::Expression::Constant(c) => {
+                    match &self.module.global_expressions[self.module.constants[*c].init] {
+                        naga::Expression::Literal(l) => literal(l),
+                        naga::Expression::ZeroValue(_) => Some(0.0),
+                        _ => None,
+                    }
+                }
                 naga::Expression::ZeroValue(_) => Some(0.0),
                 _ => None,
             }
@@ -667,7 +668,9 @@ fn writes(function: &naga::Function, block: &naga::Block, counter: naga::Handle<
         naga::Statement::Call { arguments, .. } => arguments.iter().any(|a| into(*a)),
         naga::Statement::Atomic { pointer, .. } => into(*pointer),
         naga::Statement::Block(b) => writes(function, b, counter),
-        naga::Statement::If { accept, reject, .. } => writes(function, accept, counter) || writes(function, reject, counter),
+        naga::Statement::If { accept, reject, .. } => {
+            writes(function, accept, counter) || writes(function, reject, counter)
+        }
         naga::Statement::Switch { cases, .. } => cases.iter().any(|c| writes(function, &c.body, counter)),
         naga::Statement::Loop { body, continuing, .. } => {
             writes(function, body, counter) || writes(function, continuing, counter)
@@ -700,9 +703,18 @@ mod tests {
     fn each_refusal_says_why() {
         let base = "fn open_color(coords: vec2<f32>, anim: WindowAnim) -> vec4<f32> { return vec4<f32>(0.0); }\n";
         for (extra, what) in [
-            ("@fragment fn main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }", "entry point"),
-            ("@group(0) @binding(9) var<uniform> mine: vec4<f32>;", "no resources of its own"),
-            ("@group(0) @binding(1) var other: texture_2d<f32>;", "no resources of its own"),
+            (
+                "@fragment fn main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }",
+                "entry point",
+            ),
+            (
+                "@group(0) @binding(9) var<uniform> mine: vec4<f32>;",
+                "no resources of its own",
+            ),
+            (
+                "@group(0) @binding(1) var other: texture_2d<f32>;",
+                "no resources of its own",
+            ),
             ("var<workgroup> shared_data: array<f32, 4>;", "no resources of its own"),
             ("override speed: f32 = 1.0;", "override"),
             ("fn limen_helper() -> f32 { return 1.0; }", "limen_"),
@@ -713,11 +725,17 @@ mod tests {
         // No function for the hook; a wrong signature.
         assert!(err(Hook::Close, FADE).contains("no `fn close_color("));
         assert!(
-            err(Hook::Open, "fn open_color(coords: vec2<f32>) -> vec4<f32> { return vec4<f32>(0.0); }")
-                .contains("must be `fn open_color(")
+            err(
+                Hook::Open,
+                "fn open_color(coords: vec2<f32>) -> vec4<f32> { return vec4<f32>(0.0); }"
+            )
+            .contains("must be `fn open_color(")
         );
         // A syntax error names its line.
-        let e = err(Hook::Open, "// x\nfn open_color(coords: vec2<f32>, anim: WindowAnim) -> vec4<f32> {\n    return window_picture(coords) * ;\n}\n");
+        let e = err(
+            Hook::Open,
+            "// x\nfn open_color(coords: vec2<f32>, anim: WindowAnim) -> vec4<f32> {\n    return window_picture(coords) * ;\n}\n",
+        );
         assert!(e.starts_with("3:"), "{e}");
         // Too large.
         assert!(err(Hook::Open, &format!("{FADE}{}", "//\n".repeat(effects::MAX_SOURCE))).contains("at most"));
@@ -751,20 +769,27 @@ mod tests {
 
     #[test]
     fn a_deformation_is_checked_too() {
-        let good = format!("{FADE}fn open_deform(grid: vec2<f32>, lag: vec2<f32>, anim: WindowAnim) -> vec2<f32> {{\n    return mix(anim.origin, grid, anim.progress) + lag;\n}}\n");
+        let good = format!(
+            "{FADE}fn open_deform(grid: vec2<f32>, lag: vec2<f32>, anim: WindowAnim) -> vec2<f32> {{\n    return mix(anim.origin, grid, anim.progress) + lag;\n}}\n"
+        );
         assert!(check_effect(Hook::Open, &good).unwrap().deform);
-        let wrong = format!("{FADE}fn open_deform(grid: vec2<f32>, anim: WindowAnim) -> vec2<f32> {{ return grid; }}\n");
+        let wrong =
+            format!("{FADE}fn open_deform(grid: vec2<f32>, anim: WindowAnim) -> vec2<f32> {{ return grid; }}\n");
         assert!(err(Hook::Open, &wrong).contains("must be `fn open_deform("));
-        let reads = format!("{FADE}fn open_deform(grid: vec2<f32>, lag: vec2<f32>, anim: WindowAnim) -> vec2<f32> {{ return grid + window_picture(grid).xy; }}\n");
+        let reads = format!(
+            "{FADE}fn open_deform(grid: vec2<f32>, lag: vec2<f32>, anim: WindowAnim) -> vec2<f32> {{ return grid + window_picture(grid).xy; }}\n"
+        );
         assert!(err(Hook::Open, &reads).contains("moves the grid only"));
         // A hook without a deformation ignores a function of that name.
-        let focus = "fn focus_color(coords: vec2<f32>, anim: WindowAnim) -> vec4<f32> { return window_picture(coords); }\n";
+        let focus =
+            "fn focus_color(coords: vec2<f32>, anim: WindowAnim) -> vec4<f32> { return window_picture(coords); }\n";
         assert!(!check_effect(Hook::Focus, focus).unwrap().deform);
     }
 
     #[test]
     fn a_huge_shader_is_refused_by_its_instructions() {
-        let mut body = String::from("fn open_color(coords: vec2<f32>, anim: WindowAnim) -> vec4<f32> {\n    var c = 0.0;\n");
+        let mut body =
+            String::from("fn open_color(coords: vec2<f32>, anim: WindowAnim) -> vec4<f32> {\n    var c = 0.0;\n");
         for i in 0..2000 {
             body.push_str(&format!("    c = c * 0.5 + {i}.0;\n"));
         }
@@ -777,7 +802,11 @@ mod tests {
     fn the_shipped_effects_pass() {
         for (name, hook, source) in effects::LIBRARY {
             let c = check_effect(hook, source).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert_eq!(c.deform, hook.deform().is_some() && source.contains("_deform("), "{name}");
+            assert_eq!(
+                c.deform,
+                hook.deform().is_some() && source.contains("_deform("),
+                "{name}"
+            );
         }
     }
 
