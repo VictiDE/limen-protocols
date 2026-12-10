@@ -807,6 +807,7 @@ mod window_management {
             manager.window(&window);
             window.identifier("w1".into());
             window.pid(4242, 1000, 100);
+            window.capture_identifier("Zq0aB7".into());
             window.app_id(Some("foot".into()));
             window.title(None);
             window.dimensions(800, 600, 0);
@@ -1001,6 +1002,7 @@ mod window_management {
         current_clip: Option<(i32, i32, i32, i32)>,
         nodes: Vec<LimenNodeV1>,
         pids: Vec<(i32, u32, u32)>,
+        capture_ids: Vec<String>,
         seats: Vec<LimenSeatV1>,
         keyboard_locks: Option<c_seat::KeyboardLocks>,
         switches: Vec<(c_seat::SwitchKind, c_seat::SwitchState)>,
@@ -1103,6 +1105,7 @@ mod window_management {
             match event {
                 c_window::Event::AppId { app_id } => state.app_ids.push(app_id),
                 c_window::Event::Pid { pid, uid, gid } => state.pids.push((pid, uid, gid)),
+                c_window::Event::CaptureIdentifier { identifier } => state.capture_ids.push(identifier),
                 c_window::Event::Dimensions { width, height, serial } => {
                     state.dimensions = Some((width, height, serial))
                 }
@@ -1193,6 +1196,7 @@ mod window_management {
         assert_eq!(wm.windows.len(), 1);
         assert_eq!(wm.app_ids, vec![Some("foot".to_string())]);
         assert_eq!(wm.pids, vec![(4242, 1000, 100)]);
+        assert_eq!(wm.capture_ids, vec!["Zq0aB7".to_owned()]);
         assert_eq!(wm.first_events.first(), Some(&"capabilities"));
         assert_eq!(wm.capabilities, Some(c_manager::Capabilities::NestedPopups));
         assert_eq!(wm.outputs.len(), 1);

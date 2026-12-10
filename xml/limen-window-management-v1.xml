@@ -261,6 +261,17 @@
           enable_features with this bit.
         </description>
       </entry>
+      <entry name="capture_identifiers" value="256"
+        summary="limen_window_v1.capture_identifier">
+        <description summary="windows named as the capture protocols name them">
+          The compositor tells the window manager, for each window, the
+          identifier ext-foreign-toplevel-list-v1 gives the same window
+          (limen_window_v1.capture_identifier), so that a client the window
+          manager names windows to (the shell) can capture the one it means
+          with ext-image-copy-capture-v1, never another of the same title.
+          Sent only after enable_features with this bit.
+        </description>
+      </entry>
     </enum>
 
     <event name="capabilities">
@@ -490,13 +501,15 @@
         effect_hooks: from then on the effect_hooks event is sent, at once
         and with every change.
         key_remaps: from then on limen_seat_v1.key_panic is sent.
+        capture_identifiers: from then on limen_window_v1.capture_identifier
+        is sent, at once for the windows there are.
         Bits the compositor does not have, and bits of features that need
         no enabling, are ignored. Each request adds to the features enabled
         before.
 
         Only allowed if the compositor's capabilities have output_details,
-        toplevel_management, effect_hooks or key_remaps. May be made at any
-        time.
+        toplevel_management, effect_hooks, key_remaps or
+        capture_identifiers. May be made at any time.
       </description>
       <arg name="features" type="uint" enum="capabilities"
         summary="the features whose events the window manager wants"/>
@@ -1228,6 +1241,24 @@
       <arg name="dx" type="int" summary="-1, 0 or 1"/>
       <arg name="dy" type="int" summary="-1, 0 or 1"/>
     </request>
+
+    <!-- Added within the sixth revision behind the capture_identifiers
+         capability: at the end of the interface, so the opcodes of the
+         messages before keep their numbers. -->
+
+    <event name="capture_identifier">
+      <description summary="the window's identifier in the capture protocols">
+        The identifier ext-foreign-toplevel-list-v1 gives this window
+        (ext_foreign_toplevel_handle_v1.identifier), which a client passes
+        to ext-foreign-toplevel-image-capture-source-manager-v1 to capture
+        it. It is not the identifier event's. Sent once, before an
+        update_start, as soon as the window has one and the window manager
+        enabled capture_identifiers; a window that never appears in that
+        list (one the compositor does not offer for capture) never gets
+        one.
+      </description>
+      <arg name="identifier" type="string" summary="the ext-foreign-toplevel-list-v1 identifier"/>
+    </event>
   </interface>
 
   <interface name="limen_window_effects_v1" version="6">
