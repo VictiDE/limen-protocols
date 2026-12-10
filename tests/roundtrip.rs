@@ -912,6 +912,13 @@ mod window_management {
                         .collect();
                     format!("set_pointer_regions {}", numbers.join(","))
                 }
+                s_seat::Request::SetKeyRemaps { rules } => {
+                    let numbers: Vec<String> = rules
+                        .chunks_exact(4)
+                        .map(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]).to_string())
+                        .collect();
+                    format!("set_key_remaps {}", numbers.join(","))
+                }
                 other => format!("seat {other:?}"),
             };
             state.log.push(entry);
@@ -1063,6 +1070,12 @@ mod window_management {
                             .flat_map(|v| v.to_ne_bytes())
                             .collect();
                         seat.set_pointer_regions(regions);
+                        // Caps Lock becomes Escape; Ctrl+H becomes BackSpace.
+                        let rules: Vec<u8> = [58u32, 0, 1, 0, 35, 2, 14, 0]
+                            .iter()
+                            .flat_map(|v| v.to_ne_bytes())
+                            .collect();
+                        seat.set_key_remaps(rules);
                         state.key_bindings.push(binding);
                     }
                     manager.update_finish();
@@ -1221,6 +1234,7 @@ mod window_management {
                 "enable",
                 "toggle_shortcuts_inhibitor",
                 "set_pointer_regions 0,0,2,2,1918,-2,2,2",
+                "set_key_remaps 58,0,1,0,35,2,14,0",
                 "update_finish"
             ]
         );

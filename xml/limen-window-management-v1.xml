@@ -249,6 +249,18 @@
           those requests: a window manager must not make them.
         </description>
       </entry>
+      <entry name="key_remaps" value="128"
+        summary="limen_seat_v1.set_key_remaps and key_panic">
+        <description summary="the compositor remaps keys for the window manager">
+          The window manager may give the compositor a table of keys to
+          remap (limen_seat_v1.set_key_remaps), which the compositor applies
+          to the keys the person types before anything else sees them, and
+          hears the panic combination that drops it (key_panic). Without
+          this bit the compositor does not know set_key_remaps: a window
+          manager must not make it. key_panic is sent only after
+          enable_features with this bit.
+        </description>
+      </entry>
     </enum>
 
     <event name="capabilities">
@@ -477,12 +489,14 @@
         taskbars ask of a window comes as limen_window_v1.taskbar_request.
         effect_hooks: from then on the effect_hooks event is sent, at once
         and with every change.
+        key_remaps: from then on limen_seat_v1.key_panic is sent.
         Bits the compositor does not have, and bits of features that need
         no enabling, are ignored. Each request adds to the features enabled
         before.
 
         Only allowed if the compositor's capabilities have output_details,
-        toplevel_management or effect_hooks. May be made at any time.
+        toplevel_management, effect_hooks or key_remaps. May be made at any
+        time.
       </description>
       <arg name="features" type="uint" enum="capabilities"
         summary="the features whose events the window manager wants"/>
@@ -2830,6 +2844,74 @@
       <arg name="region" type="uint" summary="the region, from 1; 0 for none"/>
       <arg name="block" type="uint" enum="pointer_region_block"
         summary="what holds the pointer there"/>
+    </event>
+
+    <!-- Added within the sixth revision behind the key_remaps capability:
+         at the end of the interface, so the opcodes of the messages before
+         keep their numbers. -->
+
+    <request name="set_key_remaps">
+      <description summary="the keys to remap now">
+        Replace the table of remapped keys the compositor applies from the
+        next key event on. The array holds four uint32 per rule, in the
+        host's byte order: the source key and the modifiers it is pressed
+        with, then the key it becomes and the modifiers that come with it.
+        Keys are Linux input event codes (KEY_A is 30), as the keyboard
+        reports them, before any keymap; modifiers are a set of bits of
+        their own, not xkb's: 1 Super, 2 Ctrl, 4 Alt, 8 Shift. An empty array
+        removes the table, which is the default. An array whose length is
+        not a multiple of 16 bytes, more than 512 rules, a key code over
+        767, a modifier key (Shift, Ctrl, Alt, Super, AltGr, Num Lock) as a
+        source or a target, or other modifier bits, makes the whole request
+        ignored.
+
+        A rule with modifiers matches a press of its source key while
+        exactly those modifier keys are held; a rule without modifiers
+        matches the key under any modifiers, which then stay held for the
+        key it becomes (the exact rule wins over it). The first rule given
+        for a source key and modifier set wins over later ones. The
+        modifiers a rule names in its source are let go for the key it
+        becomes, and those of its target are pressed for it; they are let
+        go again before any other key is pressed.
+
+        The compositor matches the keys on the keys as they are pressed,
+        not on what a remap made of them, and never remaps:
+
+        - while the session is locked, or keyboard focus is anywhere but
+          a window (a layer surface such as a dialog of the shell, a
+          surface of the window manager), or while the focused window is a
+          password, polkit or secret prompt as the compositor knows them;
+        - a press that, with the modifiers held, is a combination the
+          session keeps for itself (Escape with modifiers, Ctrl+Alt with
+          F1 to F12, Delete or BackSpace, Alt+SysRq, Super+L, the panic
+          combination), or a key binding the window manager made
+          impossible to inhibit or that works at the lock screen; nor a
+          press that a rule would turn into one of those.
+
+        The table applies to keys pressed after it is applied: a key held
+        while the table changes is released as what its press became.
+
+        Only allowed if the compositor's capabilities have key_remaps.
+
+        Update state.
+      </description>
+      <arg name="rules" type="array"
+        summary="source key, source modifiers, target key, target modifiers of each rule, uint32 each"/>
+    </request>
+
+    <event name="key_panic">
+      <description summary="the panic combination was pressed">
+        The person pressed Ctrl+Alt+Shift+Escape (the physical keys, while
+        the session was not locked). The compositor has already removed the
+        table of set_key_remaps, and that press reached no client. The
+        window manager should drop everything it remaps or holds of the
+        keyboard for plugins (a remap table, a keyboard mode) until the
+        person turns it on again. Sent before an update_start, and it alone
+        starts an update.
+
+        Only sent once the window manager asked for it with enable_features
+        (key_remaps); the press is kept from clients whether or not it did.
+      </description>
     </event>
   </interface>
 
